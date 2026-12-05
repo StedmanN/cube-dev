@@ -131,7 +131,13 @@ export function read3556Rows(
       const key = value(input.id);
       if (!key || seen.has(key)) { errors.push(`${section}[${i}] has a missing or duplicated source row ID.`); continue; }
       seen.add(key);
-      const amount = finiteAmount(section === "distribution" ? input.cost : input.totalAnnualCost);
+      const rawAmount = section === "distribution" ? input.cost : input.totalAnnualCost;
+      // The finalized WWYK water forms leave this specific produced-cost cell blank.
+      // For reporting only, treat that blank as zero; other missing costs still fail.
+      const blankWellWaterCost = section === "produced" &&
+        label(input.accountProjectNumber) === "WELLWATERPRODUCTION" &&
+        value(rawAmount) === "";
+      const amount = blankWellWaterCost ? 0 : finiteAmount(rawAmount);
       if (amount === null && !value(input.accountProjectNumber) && !value(input.description) && !value(input.notes)) continue;
       if (amount === null || amount < 0) { errors.push(`${section}[${i}] has a missing, negative or invalid annual cost.`); continue; }
       const tag = value(input.reportingComponent ?? input.reportingCategory).toUpperCase();

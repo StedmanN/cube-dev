@@ -21,7 +21,20 @@ export function validateRealPropertyCategoryCode(
   })) {
     return null;
   }
-  return `Category Code "${code}" is not in the Category Codes table. Add the approved code first or correct the Real Property record.`;
+  return `Category Code "${code}" is not in the Category Codes table. Add the approved code under Yearly Data → Category Codes or correct the Real Property record.`;
+}
+
+export function validateEditedRealPropertyCategoryCode(
+  previousCode: unknown,
+  proposedCode: unknown,
+  categories: unknown[],
+): string | null {
+  const previous = text(previousCode);
+  const proposed = text(proposedCode);
+  if (previous && !proposed && validateRealPropertyCategoryCode(previous, categories)) {
+    return `Existing Category Code "${previous}" is no longer in the Category Codes table. Select a valid code before saving this Real Property record.`;
+  }
+  return validateRealPropertyCategoryCode(proposed, categories);
 }
 
 export function searchRealPropertyCategoryCodes(

@@ -143,18 +143,22 @@ test("confirmed sewer EEIC candidate remains provisional until accounting review
   assert.equal(report.billedTotal,25);assert.equal(report.outputTotal,25);assert.equal(report.ready,false);
   assert.ok(report.rows.some(row=>row.utility==="SS"&&row.eeic==="48040"&&row.objectClass==="233.2310"&&row.mappingStatus==="PROVISIONAL"));
 });
-test("blank produced-water annual cost remains fully unclassified, never treated as zero",()=>{
+test("blank Well Water Production cost is zero only in the reporting split",()=>{
   const rate={id:"FINAL-WWYK-PW",status:"FINAL",effectiveDate:"2026-01-01",utilitySystem:"PRODUCED WATER",worksheet:{
     purchased:[{id:"purchase",accountProjectNumber:"Water Supplier",totalAnnualCost:"1000"}],purchasedServices:[],
     produced:[{id:"produced",accountProjectNumber:"Well Water Production",annualConsumption:"463731",totalAnnualCost:""}],
     distribution:[{id:"materials",accountProjectNumber:"FSRM-CLIN 0001",cost:"10"}],
   }};
   const result=compute3556ReportingSplit({rate,rateKey:"nonFederal",utility:"PW",originalCharge:389.5});
-  assert.equal(result.status,"REVIEW");assert.equal(result.purchasedUtilityAmount,null);
-  assert.ok(result.issues.some(issue=>issue.includes("produced[0]")));
-  const report=buildFinancialReport({customers:[{customerId:"P",customerName:"PW Customer",customerType:"Commercial",rateClass:"B",lines:[{ready:true,amount:389.5,utilityType:"PW",reportingSplit:result}]}]},"EEIC_DETAIL");
-  assert.equal(report.billedTotal,389.5);assert.equal(report.outputTotal,389.5);
-  assert.equal(report.rows[0].component,"UNCLASSIFIED");assert.equal(report.rows[0].amount,389.5);
+  assert.equal(result.status,"READY");
+  assert.equal(result.components.SRM_MATERIALS,3.86);
+  assert.equal(result.purchasedUtilityAmount,385.64);
+  assert.equal(total(result),38950);
+  const other=structuredClone(rate);
+  other.worksheet.produced[0].accountProjectNumber="Different Production Cost";
+  const unresolved=compute3556ReportingSplit({rate:other,rateKey:"nonFederal",utility:"PW",originalCharge:389.5});
+  assert.equal(unresolved.status,"REVIEW");
+  assert.ok(unresolved.issues.some(issue=>issue.includes("produced[0]")));
 });
 test("Historical bill missing issued reporting snapshot MUST fail review",()=>{
   const data={persisted:true,customers:[{customerId:"C1",customerName:"C",customerType:"Reimbursable",rateClass:"D",lines:[{ready:true,amount:100}]}]};

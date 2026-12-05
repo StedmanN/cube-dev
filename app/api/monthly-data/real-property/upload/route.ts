@@ -345,9 +345,10 @@ function parseCsv(
     );
   return records
     .slice(1)
+    .map((values, index) => ({ values, sourceRow: index + 2 }))
     .filter(
       (
-        values,
+        { values },
       ) =>
         values.some(
           (
@@ -359,7 +360,7 @@ function parseCsv(
     )
     .map(
       (
-        values,
+        { values, sourceRow },
       ) => {
         const row:
           Item = {};
@@ -381,6 +382,7 @@ function parseCsv(
             }
           },
         );
+        Object.defineProperty(row, "__sourceRow", { value: sourceRow });
         return row;
       },
     );
@@ -718,17 +720,9 @@ export async function POST(
         },
       );
     }
-    const uploadRows =
-      rows.filter(
-        (
-          row,
-        ) =>
-          flag(
-            row[
-              "Upload?"
-            ],
-          ) === 1,
-      );
+    const uploadRows = rows.flatMap((row) =>
+      flag(row["Upload?"]) === 1 ? [{ row, sourceRow: Number(row.__sourceRow) }] : [],
+    );
     if (
       uploadRows.length ===
       0
@@ -980,12 +974,7 @@ export async function POST(
       uploadRows.length;
       index += 1
     ) {
-      const row =
-        uploadRows[
-          index
-        ];
-      const sourceRow =
-        index + 2;
+      const { row, sourceRow } = uploadRows[index];
       const reimbursementResult = reimbursementOverridesFromUploadRow(
         row,
         sourceRow,
@@ -1092,7 +1081,7 @@ export async function POST(
         categories,
       );
       if (categoryCodeError) {
-        errors.push(`Row ${sourceRow}: ${categoryCodeError}`);
+        errors.push(`Row ${sourceRow}: ${categoryCodeError} Correct the file and upload again.`);
       }
       if (
         allocationQty ===

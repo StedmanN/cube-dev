@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-
 import { retainRealPropertySnapshots } from "./real-property-retention.ts";
 
 import {
@@ -361,8 +360,7 @@ export async function activateRealPropertySnapshot(input: {
     }),
   );
 
-  // Retention happens strictly after successful activation. A cleanup failure
-  // must never report the already-committed snapshot as a failed activation.
+  // Activation has already committed; cleanup failures must not change its result.
   try {
     await retainRealPropertySnapshots(ddb, REAL_PROPERTY_TABLES, input.billingPeriodId, true);
   } catch (error) {

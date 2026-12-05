@@ -31,7 +31,7 @@ import {
   type RealPropertyItem,
 } from "@/lib/real-property-snapshot";
 import { REAL_PROPERTY_TABLES } from "@/lib/real-property-tables";
-import { validateRealPropertyCategoryCode } from "@/lib/real-property-category-code";
+import { validateEditedRealPropertyCategoryCode } from "@/lib/real-property-category-code";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -216,7 +216,8 @@ export async function POST(request: Request) {
         scanAll(CATEGORY_TABLE),
         scanAll(INTENSITY_TABLE),
       ]);
-      const categoryCodeError = validateRealPropertyCategoryCode(
+      const categoryCodeError = validateEditedRealPropertyCategoryCode(
+        existing?.CategoryCode,
         editor.CategoryCode,
         categories,
       );

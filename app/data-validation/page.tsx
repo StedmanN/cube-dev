@@ -5,7 +5,6 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
   BarChart3,
-  Bell,
   CalendarDays,
   ChevronDown,
   CircleHelp,
@@ -99,11 +98,11 @@ export default async function DataValidationPage() {
       {/* TOP BAR */}
       <header className="ce-topbar">
         <div className="ce-topbar-left">
-          <button className="ce-app-grid" aria-label="Application menu">
+          <div className="ce-app-grid" aria-hidden="true">
             {Array.from({ length: 11 }).map((_, index) => (
               <span key={index} />
             ))}
-          </button>
+          </div>
 
           <span className="ce-power-apps">
             Centralized Utility and Billing Environment
@@ -111,16 +110,6 @@ export default async function DataValidationPage() {
         </div>
 
         <div className="ce-topbar-right">
-          {/* NOTIFICATIONS */}
-          <button
-            className="ce-notification-button"
-            aria-label="Notifications"
-          >
-            <Bell size={21} />
-            <span className="ce-notification-count">3</span>
-          </button>
-
-          <div className="ce-top-divider" />
 
           {/* USER DISPLAY */}
           {isLocalAuth ? (

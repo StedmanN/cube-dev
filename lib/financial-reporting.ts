@@ -208,7 +208,7 @@ export function buildFinancialReport(data: InputBilling, kind: ReportKind): Buil
     for (const row of entries) {
       // Preserve the 3556 and reconciliation identities for each unresolved
       // charge so the user can locate and correct its underlying classification.
-      // NEVER combine unresolved charges into the RCBL line.
+      // NEVER combine unresolved charges into the RCBL Other Utilities line.
       if (row.component === "UNCLASSIFIED") {
         reviewRows.push({ ...row });
         continue;

@@ -102,12 +102,6 @@ a {
   border: 0;
   padding: 0;
   background: transparent;
-  cursor: pointer;
-}
-
-.ce-app-grid:hover {
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 6px;
 }
 
 .ce-app-grid span {
@@ -117,42 +111,6 @@ a {
   background: #ffffff;
 }
 
-.ce-notification-button {
-  position: relative;
-  display: flex;
-  border: 0;
-  padding: 4px;
-  color: #ffffff;
-  background: transparent;
-  cursor: pointer;
-}
-
-.ce-notification-button:hover {
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 50%;
-}
-
-.ce-notification-count {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  min-width: 17px;
-  height: 17px;
-  display: grid;
-  place-items: center;
-  padding: 0 4px;
-  border-radius: 999px;
-  color: #7d2586;
-  background: #ffffff;
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.ce-top-divider {
-  width: 1px;
-  height: 30px;
-  background: rgba(255, 255, 255, 0.45);
-}
 
 .ce-user {
   gap: 11px;

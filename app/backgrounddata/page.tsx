@@ -15,8 +15,6 @@ import {
 
   BarChart3,
 
-  Bell,
-
   CalendarDays,
 
   ChevronDown,
@@ -1411,13 +1409,7 @@ export default async function BackgroundDataPage() {
 
         <div className="ce-topbar-left">
 
-          <button
-
-            className="ce-app-grid"
-
-            aria-label="Application menu"
-
-          >
+          <div className="ce-app-grid" aria-hidden="true">
 
             {Array.from({
 
@@ -1447,7 +1439,7 @@ export default async function BackgroundDataPage() {
 
             )}
 
-          </button>
+          </div>
 
           <span className="ce-power-apps">
 
@@ -1463,29 +1455,6 @@ export default async function BackgroundDataPage() {
 
         <div className="ce-topbar-right">
 
-          <button
-
-            className="ce-notification-button"
-
-            aria-label="Notifications"
-
-          >
-
-            <Bell
-
-              size={21}
-
-            />
-
-            <span className="ce-notification-count">
-
-              3
-
-            </span>
-
-          </button>
-
-          <div className="ce-top-divider" />
 
           {/* =================================================
 

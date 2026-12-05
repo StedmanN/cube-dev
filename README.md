@@ -22,7 +22,7 @@ npm install
 npm run dev
 ```
 
-The app is served at `http://127.0.0.1:3000`. No table creation or data import is
+The app is served at `http://127.0.0.1:3001`. No table creation or data import is
 performed by these steps.
 
 `scripts/load-env.sh` is intentionally disabled because it previously contacted

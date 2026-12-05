@@ -15,7 +15,7 @@ import { useRouter } from "next/navigation";
 import { useAppSection } from "@/components/app-section-navigation";
 import {
   searchRealPropertyCategoryCodes,
-  validateRealPropertyCategoryCode,
+  validateEditedRealPropertyCategoryCode,
   type RealPropertyCategoryCodeOption,
 } from "@/lib/real-property-category-code";
 
@@ -1805,7 +1805,11 @@ function RealPropertyCurrent({
       setMutationError(`Category Codes could not be verified. ${categoryCodesError}`);
       return;
     }
-    const categoryCodeError = validateRealPropertyCategoryCode(categoryCode, categoryCodes);
+    const categoryCodeError = validateEditedRealPropertyCategoryCode(
+      editingOriginal?.CategoryCode,
+      categoryCode,
+      categoryCodes,
+    );
     if (categoryCodeError) {
       setMutationError(categoryCodeError);
       return;
@@ -2251,6 +2255,9 @@ function RealPropertyCurrent({
               )}
               {!categoryCodesLoaded ? <small>Loading valid Category Codes…</small> : null}
               {categoryCodesError ? <small className="md-rp-category-error" role="alert">Category Codes could not be loaded. Saving is blocked until they can be verified.</small> : null}
+              {editingOriginal?.CategoryCode && categoryCodesLoaded && !categoryCodesError && !categoryCodes.some((category) => category.category_cd === String(editingOriginal.CategoryCode).trim()) ? (
+                <small className="md-rp-category-error" role="alert">The existing Category Code is unresolved. Select a valid code before saving this record.</small>
+              ) : null}
               {categorySearchText.trim() && !categoryCodesError && categoryCodesLoaded && !categoryCodes.some((category) => category.category_cd === categorySearchText.trim()) ? (
                 <small className="md-rp-category-error" role="alert">Choose a Category Code from the suggestions. This code is not in the Category Codes table.</small>
               ) : null}

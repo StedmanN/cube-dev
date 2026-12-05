@@ -4,7 +4,7 @@ import DevUserMenu from "@/dev-only/auth/user-menu";
 // Production only: uncomment when enabling authentication.
 import { redirect } from "next/navigation";
 
-import { Bell, ChevronDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 
 // PRODUCTION AUTHENTICATION: Enable these imports together with the
 // authentication and sign-out blocks below.
@@ -67,25 +67,17 @@ export default async function BillingPage() {
       {/* TOP BAR */}
       <header className="ce-topbar">
         <div className="ce-topbar-left">
-          <button className="ce-app-grid" aria-label="Application menu">
+          <div className="ce-app-grid" aria-hidden="true">
             {Array.from({ length: 11 }).map((_, index) => (
               <span key={index} />
             ))}
-          </button>
+          </div>
           <span className="ce-power-apps">
             Centralized Utility and Billing Environment
           </span>
         </div>
 
         <div className="ce-topbar-right">
-          <button
-            className="ce-notification-button"
-            aria-label="Notifications"
-          >
-            <Bell size={21} />
-            <span className="ce-notification-count">3</span>
-          </button>
-          <div className="ce-top-divider" />
           {isLocalAuth ? (
             <DevUserMenu name={displayName} />
           ) : (

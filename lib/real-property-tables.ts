@@ -9,7 +9,7 @@ const productionTables = {
   monthly: "p72-CUBE-RP-MONTHLY",
   estimates: "p72-CUBE-ESTIMATES",
   propQ: "p72-CUBE-RP-PROPQ",
-  control: "p72-CUBE-3556",
+  control: process.env.CUBE_3556_TABLE_NAME || "p72-CUBE-3556",
 } as const;
 
 const testNamespace = process.env[TEST_NAMESPACE_ENV]?.trim() ?? "";

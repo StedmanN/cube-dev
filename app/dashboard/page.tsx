@@ -1,10 +1,9 @@
+import DevUserMenu from "@/dev-only/auth/user-menu";
 import Link from "next/link";
 
 import { redirect } from "next/navigation";
 
 import { unstable_cache } from "next/cache";
-
-import DevUserMenu from "@/dev-only/auth/user-menu";
 
 import {
 
@@ -21,8 +20,6 @@ import {
 import {
 
   BarChart3,
-
-  Bell,
 
   CalendarDays,
 
@@ -1635,13 +1632,7 @@ export default async function Dashboard({
 
         <div className="ce-topbar-left">
 
-          <button
-
-            className="ce-app-grid"
-
-            aria-label="Application menu"
-
-          >
+          <div className="ce-app-grid" aria-hidden="true">
 
             {Array.from({ length: 9 }).map((_, index) => (
 
@@ -1649,7 +1640,7 @@ export default async function Dashboard({
 
             ))}
 
-          </button>
+          </div>
 
           <span className="ce-power-apps">
 
@@ -1661,42 +1652,39 @@ export default async function Dashboard({
 
         <div className="ce-topbar-right">
 
-          <button
-
-            className="ce-notification-button"
-
-            aria-label="Notifications"
-
-          >
-
-            <Bell size={21} />
-
-            <span className="ce-notification-count">3</span>
-
-          </button>
-
-          <div className="ce-top-divider" />
 
           {isLocalAuth ? (
             <DevUserMenu name={displayName} />
           ) : (
             <div className="ce-user">
+
               <div className="ce-avatar">
+
                 {displayName
+
                   .split(" ")
+
                   .map((part) => part[0])
+
                   .join("")
+
                   .slice(0, 2)
+
                   .toUpperCase()}
+
               </div>
 
               <span className="ce-user-name">
+
                 {displayName}
+
               </span>
 
               <ChevronDown size={17} />
+
             </div>
           )}
+
           {/*
 
           ======================================================
