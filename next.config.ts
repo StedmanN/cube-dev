@@ -14,6 +14,10 @@ const nextConfig: NextConfig = {
   // Permit this development server to serve Next.js assets through the tunnel.
   allowedDevOrigins: ["dev-cube.scn1993.com"],
   output: "standalone",
+  experimental: {
+    // Avoid restoring Turbopack state that can panic while compiling the sign-in page.
+    turbopackFileSystemCacheForDev: false,
+  },
   // An integration run uses a separate compiler/output lock so it cannot
   // interfere with a developer's already-running CUBE server.
   distDir: process.env.CUBE_RP_INTEGRATION_TEST_NAMESPACE
