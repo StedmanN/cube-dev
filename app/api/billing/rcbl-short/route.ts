@@ -2,6 +2,7 @@
 
 // Production authentication: uncomment alongside the blocks inside GET and POST.
 import { getAppSession } from "@/lib/app-session";
+import { readJsonMutation } from "@/lib/json-mutation-request";
 
 import { randomUUID } from "node:crypto";
 
@@ -1804,13 +1805,7 @@ export async function GET(
 
       {
 
-        error:
-
-          error instanceof Error
-
-            ? error.message
-
-            : "Unable to generate RCBL Short preview.",
+        error: "Unable to generate the RCBL Short preview. Refresh the billing period and try again.",
 
       },
 
@@ -2442,7 +2437,8 @@ export async function POST(request: NextRequest) {
     // ========================================================
 
     operationPhase = "validate request";
-    const body = (await request.json()) as Item;
+    const { body, response } = await readJsonMutation(request);
+    if (response) return response;
     const billingPeriodId = Number(
       body.billing_period_id ?? body.billingPeriodId,
     );
@@ -2972,7 +2968,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(
 
-      { error: error instanceof Error ? error.message : "Unable to save RCBL Short billing records." },
+      { error: "Unable to complete Save Bill. Refresh Billing and check the saved version before retrying." },
 
       { status: 500 },
 

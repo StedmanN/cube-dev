@@ -7,6 +7,8 @@ import { signIn } from "@/lib/auth";
 import { isLocalAuth } from "@/lib/auth-mode";
 import { getAppSession } from "@/lib/app-session";
 import DevLoginForm from "@/dev-only/auth/login-form";
+import DevNoticePage from "@/dev-only/auth/notice-page";
+import { hasDevNoticeAcknowledgment } from "@/dev-only/auth/session";
 
 import "./login.css";
 
@@ -30,8 +32,19 @@ export default async function Home({
     redirect("/dashboard");
   }
 
+  const noticeRequired = isLocalAuth && !(await hasDevNoticeAcknowledgment());
+
   return (
-    <main className="cube-login-page">
+    <>
+      <LoginScreen status={noticeRequired ? undefined : status} locked={noticeRequired} />
+      {noticeRequired && <DevNoticePage status={status} />}
+    </>
+  );
+}
+
+function LoginScreen({ status, locked }: { status?: string; locked: boolean }) {
+  return (
+    <main className="cube-login-page" inert={locked}>
       {/* TOP BRAND BAR */}
       <header className="cube-login-topbar">
         <div className="cube-login-brand">
@@ -85,7 +98,7 @@ export default async function Home({
             </div>
 
             {isLocalAuth ? (
-              <DevLoginForm status={status} />
+              <DevLoginForm status={status} locked={locked} />
             ) : (
               <form
                 action={async () => {

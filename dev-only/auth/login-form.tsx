@@ -2,8 +2,10 @@ import { devLogin } from "./actions";
 
 export default function DevLoginForm({
   status,
+  locked = false,
 }: {
   status?: string;
+  locked?: boolean;
 }) {
   const inputStyle = {
     width: "100%",
@@ -17,7 +19,7 @@ export default function DevLoginForm({
 
   return (
     <form
-      action={devLogin}
+      action={locked ? undefined : devLogin}
       style={{ display: "grid", gap: "12px" }}
     >
       {status === "failed" && (
@@ -41,6 +43,7 @@ export default function DevLoginForm({
         autoComplete="username"
         maxLength={100}
         style={inputStyle}
+        disabled={locked}
         required
       />
 
@@ -52,10 +55,11 @@ export default function DevLoginForm({
         autoComplete="current-password"
         maxLength={1024}
         style={inputStyle}
+        disabled={locked}
         required
       />
 
-      <button type="submit" className="cube-login-button">
+      <button type="submit" className="cube-login-button" disabled={locked}>
         Sign in
       </button>
     </form>

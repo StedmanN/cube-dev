@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { devLogout } from "./actions";
+import DevIdleSession from "./idle-session";
 
 export default function DevUserMenu({ name }: { name: string }) {
   const initials = name
@@ -23,6 +24,7 @@ export default function DevUserMenu({ name }: { name: string }) {
         <span className="ce-user-name">{name}</span>
         <ChevronDown size={17} />
       </summary>
+      <DevIdleSession />
 
       <form
         action={devLogout}

@@ -5,7 +5,7 @@ import {
 } from "@aws-sdk/client-dynamodb";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { TABLE_DEFINITIONS } from "./dynamodb-local-table-definitions.mjs";
+import { LOCAL_AUDIT_TABLE_DEFINITION, TABLE_DEFINITIONS } from "./dynamodb-local-table-definitions.mjs";
 
 const LOCAL_ENDPOINT = "http://127.0.0.1:8000";
 const LOCAL_HOST = "127.0.0.1";
@@ -167,8 +167,11 @@ async function waitForActive(client, TableName) {
 }
 
 async function main() {
-  console.log(`CUBE DynamoDB Local schema (${TABLE_DEFINITIONS.length} tables):`);
-  for (const definition of TABLE_DEFINITIONS) {
+  const definitions = process.argv.includes("--audit-only")
+    ? [LOCAL_AUDIT_TABLE_DEFINITION]
+    : [...TABLE_DEFINITIONS, LOCAL_AUDIT_TABLE_DEFINITION];
+  console.log(`CUBE DynamoDB Local schema (${definitions.length} tables):`);
+  for (const definition of definitions) {
     console.log(`- ${schemaSummary(definition)}`);
   }
 
@@ -186,7 +189,7 @@ async function main() {
   let existing = 0;
 
   try {
-    for (const definition of TABLE_DEFINITIONS) {
+    for (const definition of definitions) {
       const current = await describeIfPresent(client, definition.TableName);
       if (current) {
         validateExistingTable(definition, current);

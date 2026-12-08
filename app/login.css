@@ -343,7 +343,122 @@
 
 
 /* ============================================================
-   CAC BUTTON
+   NOTICE AND CONSENT
+   ============================================================ */
+
+.cube-notice-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(12px, 4vw, 32px);
+  background: rgba(31, 21, 49, 0.32);
+  backdrop-filter: blur(5px);
+}
+
+.cube-notice-card {
+  width: min(100%, 780px);
+  margin: auto;
+  color: #1f2937;
+}
+
+.cube-notice-header {
+  padding: 22px clamp(16px, 4vw, 28px) 18px;
+}
+
+.cube-notice-header .cube-login-logo {
+  width: 42px;
+  height: 42px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+}
+
+.cube-notice-header .cube-login-description {
+  max-width: none;
+  margin-top: 8px;
+}
+
+.cube-notice-body {
+  padding: 18px clamp(16px, 4vw, 28px) 22px;
+}
+
+.cube-notice-text {
+  display: grid;
+  gap: 12px;
+  padding: clamp(14px, 3vw, 20px);
+  border: 1px solid #ececf1;
+  border-radius: 8px;
+  background: #f8f8fb;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.cube-notice-card [role="alert"],
+.cube-notice-card [role="status"] {
+  margin-top: 12px;
+}
+
+.cube-notice-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.cube-notice-acknowledgment {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #e7dcec;
+  border-radius: 8px;
+  background: #fdfbfe;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.cube-notice-acknowledgment input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  accent-color: #7b2182;
+}
+
+.cube-notice-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.cube-notice-actions .cube-login-button {
+  flex: 1;
+  padding: 8px 12px;
+}
+
+.cube-notice-actions .cube-login-button:disabled {
+  background: #eeebf2;
+  color: #5f6470;
+  box-shadow: none;
+  filter: none;
+  cursor: not-allowed;
+}
+
+.cube-notice-decline {
+  padding: 8px 12px;
+  border: 1px solid #dfe1e7;
+  border-radius: 7px;
+  color: #67216e;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cube-notice-decline:hover {
+  background: #f8f8fb;
+}
+
+/* ============================================================
+   SIGN-IN BUTTON
    ============================================================ */
 
 .cube-login-button {

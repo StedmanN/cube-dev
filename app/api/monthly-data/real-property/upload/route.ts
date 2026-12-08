@@ -10,6 +10,7 @@
 // ============================================================
 
 import { getAppSession } from "@/lib/app-session";
+import { readCsvUploadForm } from "@/lib/csv-upload-request";
 
 import {
   QueryCommand,
@@ -558,8 +559,8 @@ export async function POST(
   // ========================================================
 
   try {
-    const formData =
-      await request.formData();
+    const { formData, response } = await readCsvUploadForm(request);
+    if (response) return response;
     const file =
       formData.get(
         "file",
@@ -1536,11 +1537,7 @@ export async function POST(
     return Response.json(
       {
         ok: false,
-        error:
-          error instanceof
-            Error
-            ? error.message
-            : "Unable to import Real Property data.",
+        error: "Unable to import Real Property data.",
       },
       {
         status: 500,

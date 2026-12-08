@@ -33,6 +33,7 @@ import {
 
 import { ddb } from "@/lib/dynamo";
 import { getAppSession } from "@/lib/app-session";
+import { readJsonMutation } from "@/lib/json-mutation-request";
 
 // Read live worksheet state on each request; do not cache mutable rate history.
 export const dynamic = "force-dynamic";
@@ -689,15 +690,7 @@ export async function GET(
 
       {
 
-        error:
-
-          error instanceof
-
-          Error
-
-            ? error.message
-
-            : "Unable to load 3556 records.",
+        error: "Unable to load 3556 records. Try again or contact support.",
 
       },
 
@@ -756,9 +749,9 @@ export async function POST(
 
 
 
-    const body =
-
-      (await request.json()) as Save3556Request;
+    const parsed = await readJsonMutation(request);
+    if (parsed.response) return parsed.response;
+    const body = parsed.body as Save3556Request;
 
     const validationError =
 
@@ -1052,15 +1045,7 @@ export async function POST(
 
       {
 
-        error:
-
-          error instanceof
-
-          Error
-
-            ? error.message
-
-            : "Unable to create 3556 record.",
+        error: "Unable to create the 3556 record. Try again or contact support.",
 
       },
 
@@ -1119,9 +1104,9 @@ export async function PUT(
 
 
 
-    const body =
-
-      (await request.json()) as Save3556Request;
+    const parsed = await readJsonMutation(request);
+    if (parsed.response) return parsed.response;
+    const body = parsed.body as Save3556Request;
 
     const validationError =
 
@@ -1383,15 +1368,7 @@ export async function PUT(
 
       {
 
-        error:
-
-          error instanceof
-
-          Error
-
-            ? error.message
-
-            : "Unable to update 3556 record.",
+        error: "Unable to update the 3556 record. Try again or contact support.",
 
       },
 
@@ -1451,21 +1428,8 @@ export async function PATCH(
 
 
 
-    const body =
-
-      (await request.json()) as {
-
-        id?: string;
-
-        action?:
-
-          | "FINALIZE"
-
-          | "ARCHIVE";
-
-        approvedBy?: string;
-
-      };
+    const { body, response } = await readJsonMutation(request);
+    if (response) return response;
 
     const id =
 
@@ -1725,15 +1689,7 @@ export async function PATCH(
 
       {
 
-        error:
-
-          error instanceof
-
-          Error
-
-            ? error.message
-
-            : "Unable to update 3556 status.",
+        error: "Unable to update the 3556 status. Try again or contact support.",
 
       },
 

@@ -9,6 +9,7 @@ import {
 
 import { getAppSession } from "@/lib/app-session";
 import { ddb } from "@/lib/dynamo";
+import { readJsonMutation } from "@/lib/json-mutation-request";
 import {
   normalizeLegacyRealPropertyRecord,
   usesPeriodSnapshot,
@@ -28,6 +29,7 @@ import {
   getRealPropertyPeriodState,
   logicalMonthlyRpId,
   REAL_PROPERTY_TABLE,
+  RealPropertySnapshotConflictError,
   type RealPropertyItem,
 } from "@/lib/real-property-snapshot";
 import { REAL_PROPERTY_TABLES } from "@/lib/real-property-tables";
@@ -129,7 +131,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = (await request.json()) as MutationBody;
+    const parsed = await readJsonMutation(request);
+    if (parsed.response) return parsed.response;
+    const body = parsed.body as MutationBody;
     const action = body.action;
     const billingPeriodId = Number(body.billing_period_id);
     const fy = Number(body.fy);
@@ -315,12 +319,14 @@ export async function POST(request: Request) {
           : `Real Property ${operation.toLowerCase()} completed. Estimates and PropQ were updated in the same active snapshot.`,
     });
   } catch (error) {
+    if (error instanceof RealPropertySnapshotConflictError) {
+      return Response.json({ ok: false, error: error.message }, { status: 409 });
+    }
     console.error("Real Property mutation failed:", error);
     return Response.json(
       {
         ok: false,
-        error:
-          error instanceof Error ? error.message : "Unable to update Real Property.",
+        error: "Unable to complete the Real Property update. Reload the month and check its current data before retrying.",
       },
       { status: 500 },
     );

@@ -247,6 +247,13 @@ async function batchPut(tableName: string, items: RealPropertyItem[]) {
   }
 }
 
+export class RealPropertySnapshotConflictError extends Error {
+  constructor() {
+    super("Real Property changed while this operation was being prepared. Reload the month and try again.");
+    this.name = "RealPropertySnapshotConflictError";
+  }
+}
+
 export async function activateRealPropertySnapshot(input: {
   billingPeriodId: number;
   fy: number;
@@ -276,9 +283,7 @@ export async function activateRealPropertySnapshot(input: {
     input.expectedDataVersion !== undefined &&
     (priorState?.ActiveDataVersion ?? null) !== input.expectedDataVersion
   ) {
-    throw new Error(
-      "Real Property changed while this operation was being prepared. Reload the month and try again.",
-    );
+    throw new RealPropertySnapshotConflictError();
   }
   const dataVersion = randomUUID();
   const staged = materializeSnapshot(

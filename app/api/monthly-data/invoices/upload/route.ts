@@ -27,6 +27,7 @@ import {
 } from "crypto";
 
 import { getAppSession } from "@/lib/app-session";
+import { readCsvUploadForm } from "@/lib/csv-upload-request";
 
 import {
 
@@ -2556,9 +2557,8 @@ export async function POST(
 
     // ========================================================
 
-    const formData =
-
-      await request.formData();
+    const { formData, response } = await readCsvUploadForm(request);
+    if (response) return response;
 
     const file =
 
@@ -3818,15 +3818,7 @@ export async function POST(
 
       {
 
-        error:
-
-          error instanceof
-
-          Error
-
-            ? error.message
-
-            : "Unable to import invoice CSV.",
+        error: "Unable to import invoice CSV.",
 
       },
 

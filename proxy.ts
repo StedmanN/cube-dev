@@ -31,6 +31,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|images|fonts).*)",
+    // APIs authenticate in their handlers. Excluding them also avoids buffering upload bodies in Proxy.
+    "/((?!api(?:/|$)|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|images|fonts).*)",
   ],
 };

@@ -12,6 +12,9 @@ import {
 import { NextResponse } from "next/server";
 
 import { getAppSession } from "@/lib/app-session";
+import { requestMediaType } from "@/lib/bounded-request-body";
+import { readCsvUploadForm } from "@/lib/csv-upload-request";
+import { readJsonMutation } from "@/lib/json-mutation-request";
 import { ddb } from "@/lib/dynamo";
 
 export const runtime = "nodejs";
@@ -400,9 +403,8 @@ export async function PUT(request: Request) {
 // EXISTING SINGLE-READING CREATE
 // ============================================================
 
-async function handleSingleReadingPost(request: Request) {
+async function handleSingleReadingPost(body: Record<string, unknown>) {
   try {
-    const body = await request.json();
     const meterid = textValue(body.meterid);
     const period = textValue(body.period);
     const billingPeriodId = optionalNumber(body.billing_period_id);
@@ -573,10 +575,7 @@ async function handleSingleReadingPost(request: Request) {
 
     return NextResponse.json(
       {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to create meter reading.",
+        error: "Unable to create meter reading.",
       },
       { status: 500 },
     );
@@ -2857,11 +2856,8 @@ async function writePreparedItems(
   };
 }
 
-async function handleAMRPost(request: Request) {
+async function handleAMRPost(formData: FormData) {
   try {
-    const formData =
-      await request.formData();
-
     const files =
       formData
         .getAll("files")
@@ -3063,10 +3059,7 @@ async function handleAMRPost(request: Request) {
 
     return NextResponse.json(
       {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to import AMR CSV files.",
+        error: "Unable to import AMR CSV files.",
       },
       {
         status: 500,
@@ -4871,9 +4864,8 @@ async function writeManualPreparedItems(prepared: ManualPreparedItem[]) {
   };
 }
 
-async function handleManualPost(request: Request) {
+async function handleManualPost(formData: FormData) {
   try {
-    const formData = await request.formData();
     const files = formData
       .getAll("files")
       .filter((value): value is File => value instanceof File);
@@ -4990,10 +4982,7 @@ async function handleManualPost(request: Request) {
     console.error("Manual meter-reading import failed:", error);
     return NextResponse.json(
       {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to import manual meter-reading CSV.",
+        error: "Unable to import manual meter-reading CSV.",
       },
       { status: 500 },
     );
@@ -5115,46 +5104,40 @@ export async function POST(request: Request) {
   }
 
 
-  const contentType =
-    request.headers.get("content-type")?.toLowerCase() ?? "";
-
-  if (contentType.includes("multipart/form-data")) {
-    // Inspect a clone so the original request body remains available to
-    // the selected upload handler.
-    const probe = await request.clone().formData();
+  if (requestMediaType(request) === "multipart/form-data") {
+    const { formData, response } = await readCsvUploadForm(request);
+    if (response) return response;
     const uploadType =
-      textValue(probe.get("upload_type")).toLowerCase();
+      textValue(formData.get("upload_type")).toLowerCase();
 
     if (uploadType === "manual") {
-      return handleManualPost(request);
+      return handleManualPost(formData);
     }
 
-    return handleAMRPost(request);
+    if (uploadType && uploadType !== "amr") {
+      return NextResponse.json({ error: "Upload type must be manual or AMR." }, { status: 400 });
+    }
+    return handleAMRPost(formData);
   }
 
-  if (contentType.includes("application/json")) {
-    const cloned =
-      request.clone();
+  const { body, response } = await readJsonMutation(request);
+  if (response) return response;
 
-    const body =
-      (await cloned.json()) as Record<string, unknown>;
-
-    if (textValue(body.action) === "save_manual_entry") {
-      return handleManualEntryPost(body);
-    }
-
-    if (textValue(body.action) === "finalize_zero_streaks") {
-      return handleFinalizeZeroStreaksPost(body);
-    }
-
-    if (textValue(body.action) === "save_mapping") {
-      return handleSaveMappingPost(body);
-    }
-
-    if (textValue(body.action) === "update_meter_facility") {
-      return handleUpdateMeterFacilityPost(body);
-    }
+  if (textValue(body.action) === "save_manual_entry") {
+    return handleManualEntryPost(body);
   }
 
-  return handleSingleReadingPost(request);
+  if (textValue(body.action) === "finalize_zero_streaks") {
+    return handleFinalizeZeroStreaksPost(body);
+  }
+
+  if (textValue(body.action) === "save_mapping") {
+    return handleSaveMappingPost(body);
+  }
+
+  if (textValue(body.action) === "update_meter_facility") {
+    return handleUpdateMeterFacilityPost(body);
+  }
+
+  return handleSingleReadingPost(body);
 }

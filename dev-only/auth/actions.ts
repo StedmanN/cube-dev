@@ -3,9 +3,14 @@
 import { redirect } from "next/navigation";
 
 import { isLocalAuth } from "@/lib/auth-mode";
+import { auditDevAuthEvent } from "./audit";
+import { NOTICE_FIELD, NOTICE_VERSION } from "@/lib/notice-and-consent";
 import {
-  startDevSession,
+  clearDevNoticeAcknowledgment,
   endDevSession,
+  hasDevNoticeAcknowledgment,
+  setDevNoticeAcknowledgment,
+  startDevSession,
 } from "./session";
 
 type LoginLimits = {
@@ -26,9 +31,36 @@ const limits = (serverState.cubeDevLoginLimits ??= {
   inFlight: 0,
 });
 
-export async function devLogin(formData: FormData) {
+export async function devAcceptNotice(formData: FormData) {
   if (!isLocalAuth) {
     throw new Error("Dev login is disabled.");
+  }
+
+  const [noticeVersion, ...extraAcknowledgments] = formData.getAll(NOTICE_FIELD);
+  if (noticeVersion !== NOTICE_VERSION || extraAcknowledgments.length > 0) {
+    redirect("/?devLogin=notice-required");
+  }
+
+  await setDevNoticeAcknowledgment();
+  redirect("/");
+}
+
+export async function devDeclineNotice() {
+  if (!isLocalAuth) throw new Error("Dev login is disabled.");
+  await clearDevNoticeAcknowledgment();
+  redirect("/?devLogin=notice-declined");
+}
+
+async function auditDeniedSignIn(reason: Extract<Parameters<typeof auditDevAuthEvent>[0], { event: "sign_in_failed" }>["reason"]) {
+  await auditDevAuthEvent({ event: "sign_in_failed", reason })
+    .catch(() => console.error("CUBE Dev could not persist the denied sign-in audit event."));
+}
+
+export async function devLogin(formData: FormData) {
+  if (!isLocalAuth) throw new Error("Dev login is disabled.");
+  if (!(await hasDevNoticeAcknowledgment())) {
+    await auditDeniedSignIn("notice_required");
+    redirect("/?devLogin=notice-required");
   }
 
   const username = formData.get("username");
@@ -42,6 +74,7 @@ export async function devLogin(formData: FormData) {
     !password ||
     password.length > 1024
   ) {
+    await auditDeniedSignIn("invalid_request");
     redirect("/?devLogin=failed");
   }
 
@@ -61,6 +94,7 @@ export async function devLogin(formData: FormData) {
     attempts >= 10 ||
     limits.inFlight >= 2
   ) {
+    await auditDeniedSignIn("rate_limited");
     redirect("/?devLogin=limited");
   }
 
@@ -69,16 +103,19 @@ export async function devLogin(formData: FormData) {
   limits.inFlight += 1;
 
   let signedIn = false;
+  let failure: "credentials_rejected" | "session_unavailable" = "credentials_rejected";
 
   try {
     signedIn = await startDevSession(username.trim(), password);
   } catch {
+    failure = "session_unavailable";
     console.error("Dev sign-in failed. Check the private auth configuration.");
   } finally {
     limits.inFlight -= 1;
   }
 
   if (!signedIn) {
+    await auditDeniedSignIn(failure);
     redirect("/?devLogin=failed");
   }
 
@@ -87,5 +124,6 @@ export async function devLogin(formData: FormData) {
 
 export async function devLogout() {
   await endDevSession();
+  await clearDevNoticeAcknowledgment();
   redirect("/");
 }
