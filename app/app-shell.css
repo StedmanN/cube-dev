@@ -375,3 +375,51 @@ a {
     padding: 34px 42px 44px;
   }
 }
+
+.cube-checkbox[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid #727e91;
+  border-radius: 4px;
+  background: #fff;
+  color: #fff;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.cube-checkbox[type="checkbox"]:checked {
+  background: #762b89;
+  border-color: #762b89;
+}
+
+.cube-checkbox[type="checkbox"]:checked::after {
+  content: "";
+  width: 6px;
+  height: 10px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.cube-checkbox[type="checkbox"]:focus-visible {
+  outline: 2px solid #762b89;
+  outline-offset: 3px;
+}
+
+.cube-checkbox[type="checkbox"]:disabled {
+  background: #eef0f4;
+  border-color: #a3aaba;
+  color: #536177;
+  cursor: not-allowed;
+}
+
+@media (forced-colors: active) {
+  .cube-checkbox[type="checkbox"] { appearance: auto; }
+  .cube-checkbox[type="checkbox"]::after { content: none; }
+  .cube-checkbox[type="checkbox"]:focus-visible { outline-color: Highlight; }
+}

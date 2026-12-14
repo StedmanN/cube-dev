@@ -1,3 +1,4 @@
+import AdministrationSidebarLink from "@/components/administration-sidebar-link";
 import DevUserMenu from "@/dev-only/auth/user-menu";
 // app/yearly-data/page.tsx
 
@@ -154,6 +155,7 @@ export default async function YearlyDataPage() {
                 </div>
               );
             })}
+          <AdministrationSidebarLink userId={session.user.id} />
           </nav>
 
           {/* FUTURE SIDEBAR ITEMS - NOT ENABLED

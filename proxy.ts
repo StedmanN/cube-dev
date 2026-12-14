@@ -2,6 +2,8 @@
 
 import { type NextRequest, NextResponse } from "next/server";
 import { getAppSession } from "@/lib/app-session";
+import { isLocalAuth } from "@/lib/auth-mode";
+import { resolveCubeAccess } from "@/lib/cube-rbac";
 
 const PUBLIC_ROUTES = new Set<string>(["/", "/about"]);
 
@@ -14,7 +16,7 @@ export async function proxy(request: NextRequest) {
 
   if (PUBLIC_ROUTES.has(pathname)) return NextResponse.next();
 
-  const session = await getAppSession();
+  const session = await getAppSession("authenticated");
 
   if (!session) {
     const callbackUrl = encodeURIComponent(
@@ -24,6 +26,20 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(
       new URL(`/?callbackUrl=${callbackUrl}`, request.url)
     );
+  }
+
+  if (isLocalAuth && session.user) {
+    const access = await resolveCubeAccess(session.user.id);
+    if (!access) {
+      return NextResponse.redirect(new URL("/?devLogin=no-access", request.url));
+    }
+    if (access && !access.staff && pathname !== "/my-bills") {
+      return NextResponse.redirect(new URL("/my-bills", request.url));
+    }
+    if (access?.staff && (pathname === "/access-pending" || pathname === "/my-bills" ||
+        (!access.administrator && (pathname === "/administration" || pathname.startsWith("/administration/"))))) {
+      return NextResponse.redirect(new URL("/dashboard", request.url));
+    }
   }
 
   return NextResponse.next();

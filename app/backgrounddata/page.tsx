@@ -1,3 +1,4 @@
+import AdministrationSidebarLink from "@/components/administration-sidebar-link";
 import DevUserMenu from "@/dev-only/auth/user-menu";
 import Link from "next/link";
 
@@ -1652,6 +1653,7 @@ export default async function BackgroundDataPage() {
 
             )}
 
+          <AdministrationSidebarLink userId={session.user.id} />
           </nav>
 
         </aside>

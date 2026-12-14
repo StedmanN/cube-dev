@@ -6,6 +6,8 @@ import { redirect } from "next/navigation";
 import { signIn } from "@/lib/auth";
 import { isLocalAuth } from "@/lib/auth-mode";
 import { getAppSession } from "@/lib/app-session";
+import { resolveCubeAccess } from "@/lib/cube-rbac";
+import AccessDeniedDialog from "@/components/access-denied-dialog";
 import DevLoginForm from "@/dev-only/auth/login-form";
 import DevNoticePage from "@/dev-only/auth/notice-page";
 import { hasDevNoticeAcknowledgment } from "@/dev-only/auth/session";
@@ -26,18 +28,22 @@ export default async function Home({
       ? params.devLogin
       : undefined;
 
-  const session = await getAppSession();
+  const session = await getAppSession("authenticated");
 
   if (session?.user) {
-    redirect("/dashboard");
+    if (!isLocalAuth) redirect("/dashboard");
+    const access = await resolveCubeAccess(session.user.id);
+    if (access) redirect(access.staff ? "/dashboard" : "/my-bills");
   }
 
   const noticeRequired = isLocalAuth && !(await hasDevNoticeAcknowledgment());
 
+  const accessDenied = isLocalAuth && status === "no-access";
+
   return (
     <>
-      <LoginScreen status={noticeRequired ? undefined : status} locked={noticeRequired} />
-      {noticeRequired && <DevNoticePage status={status} />}
+      <LoginScreen status={noticeRequired ? undefined : status} locked={noticeRequired || accessDenied} />
+      {accessDenied ? <AccessDeniedDialog /> : noticeRequired && <DevNoticePage status={status} />}
     </>
   );
 }

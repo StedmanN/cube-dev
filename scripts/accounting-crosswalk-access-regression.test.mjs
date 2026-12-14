@@ -27,6 +27,7 @@ function fixture(user = { name: "Ordinary signed-in user", id: "user-1" }, curre
     if (dependency === "next/server") return { NextResponse: Response };
     if (dependency === "@aws-sdk/lib-dynamodb") return { GetCommand, TransactWriteCommand };
     if (dependency === "@/lib/app-session") return { getAppSession: async () => user ? { user } : null };
+    if (dependency === "@/lib/auth-mode") return { isLocalAuth: false };
     if (dependency === "@/lib/reporting-crosswalk") return crosswalk;
     if (dependency === "@/lib/dynamo") return { ddb: { send: async command => {
       calls.push(command);

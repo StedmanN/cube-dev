@@ -102,7 +102,7 @@ export async function devLogin(formData: FormData) {
   limits.usernames.set(key, attempts + 1);
   limits.inFlight += 1;
 
-  let signedIn = false;
+  let signedIn: boolean | "no-access" = false;
   let failure: "credentials_rejected" | "session_unavailable" = "credentials_rejected";
 
   try {
@@ -112,6 +112,11 @@ export async function devLogin(formData: FormData) {
     console.error("Dev sign-in failed. Check the private auth configuration.");
   } finally {
     limits.inFlight -= 1;
+  }
+
+  if (signedIn === "no-access") {
+    await auditDeniedSignIn("no_cube_access");
+    redirect("/?devLogin=no-access");
   }
 
   if (!signedIn) {

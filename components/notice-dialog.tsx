@@ -53,6 +53,7 @@ export default function NoticeDialog({ status, acceptAction, declineAction }: No
           <form action={acceptAction} className="cube-notice-form">
             <label className="cube-notice-acknowledgment">
               <input
+                className="cube-checkbox"
                 type="checkbox"
                 name={NOTICE_FIELD}
                 value={NOTICE_VERSION}

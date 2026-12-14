@@ -1,3 +1,4 @@
+import AdministrationSidebarLink from "@/components/administration-sidebar-link";
 import DevUserMenu from "@/dev-only/auth/user-menu";
 // app/billing/page.tsx
 
@@ -104,7 +105,7 @@ export default async function BillingPage() {
         </div>
       </header>
 
-      <BillingClient />
+      <BillingClient releaseEnabled={isLocalAuth} administrationLink={<AdministrationSidebarLink userId={session.user.id} />} />
     </div>
   );
 }

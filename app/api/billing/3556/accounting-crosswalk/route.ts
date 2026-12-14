@@ -3,6 +3,7 @@ import { GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { NextRequest, NextResponse } from "next/server";
 import { ddb } from "@/lib/dynamo";
 import { getAppSession } from "@/lib/app-session";
+import { isLocalAuth } from "@/lib/auth-mode";
 import {
   ACCOUNTING_CROSSWALK_PK,
   ACCOUNTING_CROSSWALK_RECORD_TYPE,
@@ -16,6 +17,7 @@ const TABLE = process.env.CUBE_3556_TABLE_NAME || "p72-CUBE-3556";
 /** Explicitly opt in to authorized editors; no authenticated-user blanket write permission. */
 function mayEdit(session: Awaited<ReturnType<typeof getAppSession>>): boolean {
   if (!session?.user) return false;
+  if (isLocalAuth) return true; // The shared session gate already requires CUBE staff in Dev.
   const groupList = (process.env.CUBE_REPORTING_CROSSWALK_EDITOR_GROUPS ?? "")
     .split(",").map(name => name.trim().toLowerCase()).filter(Boolean);
   const emailList = (process.env.CUBE_REPORTING_CROSSWALK_EDITOR_EMAILS ?? "")

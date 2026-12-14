@@ -1,3 +1,4 @@
+import AdministrationSidebarLink from "@/components/administration-sidebar-link";
 import DevUserMenu from "@/dev-only/auth/user-menu";
 // app/data-validation/page.tsx
 
@@ -156,6 +157,7 @@ export default async function DataValidationPage() {
                 </Link>
               );
             })}
+          <AdministrationSidebarLink userId={session.user.id} />
           </nav>
 
           {/* FUTURE SIDEBAR ITEMS - CURRENTLY DISABLED */}

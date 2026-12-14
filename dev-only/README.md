@@ -1,30 +1,20 @@
 # Dev-only authentication
 
 This folder contains development login code. Do not copy it to the production app.
-Private account configuration lives separately in `.dev-auth/`, which is ignored
+Private session files live separately in `.dev-auth/`, which is ignored
 by Git and must also be excluded from production transfers and deployment bundles.
 
 ## Files
 
-- `auth/users.mjs`: verifies passwords against `.dev-auth/users.json`.
+- `auth/users.mjs`: hashes and verifies Dev passwords.
 - `auth/session.ts`: creates and verifies signed login cookies and revokes sessions on logout.
 - `auth/session-store.ts`: keeps active session markers in `.dev-auth/sessions/` and removes them at logout or after absolute expiry.
 - `auth/audit.ts`: writes Dev sign-in outcomes, observed idle timeouts, and manual logouts to `p72-CUBE-AUDIT`.
 - `auth/actions.ts`: login/logout Server Actions and sign-in attempt limits.
 - `scripts/hash-password.mjs`: interactive password hash generator.
 
-From the app root, generate a password hash with:
-
-```sh
-node dev-only/scripts/hash-password.mjs
-```
-
-Private files remain in their original locations:
-
-```text
-.dev-auth/users.json
-.dev-auth/session-secret
-```
+Local users and their password hashes live in the Dev RBAC table.
+The session signing key stays in .dev-auth/session-secret.
 
 With DynamoDB Local running, provision just the audit table from the app root:
 
@@ -55,3 +45,28 @@ must also be omitted or replaced with production authentication during promotion
 Keep production CAC/Cognito authentication and production database configuration.
 A development-specific commit or branch can provide an additional boundary when
 this checkout is placed under Git version control.
+
+## Dev Administration
+
+DynamoDB Local is required for CUBE access checks. On a fresh local database,
+create and initialize the RBAC table from the app directory with a new Dev username:
+
+    node scripts/create-local-dynamodb-tables.mjs --rbac-only --apply --bootstrap-admin <username>
+
+Bootstrap prompts for a password and succeeds once. Open Administration → Users & Access to add users by
+email, set or reset Dev passwords, assign access, and disable or delete users.
+For a Customer, select the billing accounts and permissions on the same form.
+View Released Bills grants access to the latest released bill per selected account.
+Prior periods, line details, and download/print are separate permissions.
+Security Audit remains available to Administrators.
+
+For a database that still uses the old Dev credential file, run
+node scripts/migrate-local-dev-users.mjs to review the migration, then rerun it
+with --apply. The migration imports existing credentials, skips deleted users,
+and checks that an active Administrator remains. Archive the old users.json
+under .dev-auth after verifying the migration. CUBE protects the last enabled
+Administrator from disabling or deletion in the app.
+
+To review a bill for release, open Billing, select a period, and choose View
+Saved Bill. Release the reviewed version from that screen. A replacement stays
+internal until released. No existing bill is released automatically.

@@ -7,6 +7,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies, headers } from "next/headers";
 import type { Session } from "next-auth";
 
+import { findDevLogin, resolveCubeAccess } from "@/lib/cube-rbac";
 import { isLocalAuth } from "@/lib/auth-mode";
 import {
   ABSOLUTE_SESSION_SECONDS,
@@ -26,15 +27,6 @@ const ISSUER = "cube-dev";
 const AUDIENCE = "cube-dev";
 const NOTICE_AUDIENCE = "cube-dev-notice";
 const ACTIVITY_AUDIENCE = "cube-dev-activity";
-
-type DevUser = {
-  username: string;
-  name?: string;
-  email?: string;
-  passwordHash: string;
-  enabled: boolean;
-  groups?: string[];
-};
 
 async function signingKey() {
   const secret = (
@@ -61,36 +53,9 @@ async function verifySessionToken(token: string, key: Buffer) {
   return payload;
 }
 
-async function findUser(username: string): Promise<DevUser | null> {
-  const config = JSON.parse(
-    await readFile(
-      resolve(process.cwd(), ".dev-auth", "users.json"),
-      "utf8",
-    ),
-  );
-
-  if (!Array.isArray(config.users)) return null;
-
-  const matches = config.users.filter(
-    (user: DevUser) =>
-      typeof user?.username === "string" &&
-      user.username.trim().toLowerCase() ===
-        username.trim().toLowerCase(),
-  );
-
-  if (matches.length !== 1) return null;
-
-  const user = matches[0] as DevUser;
-
-  return user.enabled === true &&
-    typeof user.passwordHash === "string"
-    ? user
-    : null;
-}
-
-function passwordVersion(user: DevUser) {
+function passwordVersion(passwordHash: string, sessionVersion?: string) {
   return createHash("sha256")
-    .update(user.passwordHash)
+    .update(sessionVersion ? passwordHash + ":" + sessionVersion : passwordHash)
     .digest("hex");
 }
 
@@ -147,20 +112,24 @@ export async function clearDevNoticeAcknowledgment() {
 export async function startDevSession(
   username: string,
   password: string,
-): Promise<boolean> {
+): Promise<boolean | "no-access"> {
   if (!isLocalAuth) throw new Error("Dev login is disabled.");
   if (!(await hasDevNoticeAcknowledgment())) return false;
 
-  const user = await findUser(username);
-  const verified = await verifyDevCredentials(username, password);
+  const user = await findDevLogin(username);
+  const verified = await verifyDevCredentials(username, password, user);
 
-  if (!user || !verified) return false;
+  if (!user?.passwordHash || !verified) return false;
+  if (!(await resolveCubeAccess("dev:" + user.username))) {
+    await endDevSession();
+    return "no-access";
+  }
 
   const issuedAt = Math.floor(Date.now() / 1000);
   const absoluteExpiry = issuedAt + ABSOLUTE_SESSION_SECONDS;
   const sessionId = randomUUID();
   const token = await new SignJWT({
-    passwordVersion: passwordVersion(user),
+    passwordVersion: passwordVersion(user.passwordHash, user.sessionVersion),
     noticeVersion: NOTICE_VERSION,
   })
     .setProtectedHeader({ alg: "HS256" })
@@ -215,11 +184,11 @@ async function readDevSession() {
     }
 
     const expiresAt = Math.min(payload.exp!, idleDeadline) * 1000;
-    const user = await findUser(payload.sub!);
+    const user = await findDevLogin(payload.sub!);
 
     if (
-      !user ||
-      payload.passwordVersion !== passwordVersion(user) ||
+      !user?.enabled || !user.passwordHash ||
+      payload.passwordVersion !== passwordVersion(user.passwordHash, user.sessionVersion) ||
       !(await isDevSessionActive(payload.jti!, payload.exp!))
     ) {
       return null;
@@ -247,7 +216,7 @@ export async function getDevSession(): Promise<Session | null> {
   return {
     expires: new Date(expiresAt).toISOString(),
     user: {
-      id: `dev:${user.username}`,
+      id: `dev:${user.username.trim()}`,
       name: user.name || user.username,
       email: user.email || null,
       groups: Array.isArray(user.groups)

@@ -418,12 +418,8 @@
   cursor: pointer;
 }
 
-.cube-notice-acknowledgment input {
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
+.cube-notice-acknowledgment .cube-checkbox {
   margin-top: 1px;
-  accent-color: #7b2182;
 }
 
 .cube-notice-actions {
@@ -732,3 +728,5 @@
     font-size: 10px;
   }
 }
+.cube-access-denied { position: fixed; inset: 0; margin: auto; width: min(28rem, calc(100% - 2rem)); padding: 0; }
+.cube-access-denied::backdrop { background: #21163766; backdrop-filter: blur(5px); }

@@ -31,7 +31,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/:path*", headers: securityHeaders },
       {
-        source: "/:area(api|backgrounddata|billing|dashboard|data-validation|monthly-data|yearly-data)/:path*",
+        source: "/:area(api|administration|access-pending|my-bills|backgrounddata|billing|dashboard|data-validation|monthly-data|yearly-data)/:path*",
         headers: [{ key: "Cache-Control", value: "private, no-store" }],
       },
     ];

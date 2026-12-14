@@ -3,9 +3,12 @@ import {
   DescribeTableCommand,
   DynamoDBClient,
 } from "@aws-sdk/client-dynamodb";
+import { randomUUID } from "node:crypto";
+import { promptDevPasswordHash } from "../dev-only/scripts/hash-password.mjs";
+import { DynamoDBDocumentClient, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { LOCAL_AUDIT_TABLE_DEFINITION, TABLE_DEFINITIONS } from "./dynamodb-local-table-definitions.mjs";
+import { LOCAL_AUDIT_TABLE_DEFINITION, LOCAL_RBAC_TABLE_DEFINITION, TABLE_DEFINITIONS } from "./dynamodb-local-table-definitions.mjs";
 
 const LOCAL_ENDPOINT = "http://127.0.0.1:8000";
 const LOCAL_HOST = "127.0.0.1";
@@ -166,10 +169,37 @@ async function waitForActive(client, TableName) {
   throw new Error(`Local table ${TableName} did not become ACTIVE.`);
 }
 
+async function bootstrap(client, username) {
+  const name = username.trim();
+  if (!name || name.length > 100) throw new Error("Enter a Dev username of up to 100 characters.");
+  const id = "dev:" + name.toLowerCase();
+  const timestamp = new Date().toISOString();
+  const db = DynamoDBDocumentClient.from(client);
+  const passwordHash = await promptDevPasswordHash();
+  await db.send(new TransactWriteCommand({ TransactItems: [
+    { Put: { TableName: "p72-CUBE-RBAC", Item: { PK: "STATE", SK: "ACCESS", revision: 1, administratorCount: 1 },
+      ConditionExpression: "attribute_not_exists(PK)" } },
+    { Put: { TableName: "p72-CUBE-RBAC", Item: { PK: "USER", SK: id, roleId: "administrator", enabled: true, customerIds: [], devLogin: { name, passwordHash } },
+      ConditionExpression: "attribute_not_exists(PK)" } },
+    { Put: { TableName: "p72-CUBE-AUDIT", Item: {
+      PK: "APP#cube#ENV#dev", SK: "EVENT#" + timestamp + "#" + randomUUID(), timestamp,
+      event: "bootstrap-admin", actor: "local-bootstrap", target: id, outcome: "success",
+    }, ConditionExpression: "attribute_not_exists(PK)" } },
+  ] }));
+  console.log("First Dev Administrator assigned.");
+}
+
 async function main() {
+  const flag = process.argv.indexOf("--bootstrap-admin");
+  const username = flag < 0 ? null : process.argv[flag + 1];
+  if (flag >= 0 && (!username || username.startsWith("--") || !process.argv.includes("--rbac-only") || !process.argv.includes(APPLY_FLAG))) {
+    throw new Error("Use --rbac-only --apply --bootstrap-admin <new Dev username>.");
+  }
   const definitions = process.argv.includes("--audit-only")
     ? [LOCAL_AUDIT_TABLE_DEFINITION]
-    : [...TABLE_DEFINITIONS, LOCAL_AUDIT_TABLE_DEFINITION];
+        : process.argv.includes("--rbac-only")
+      ? [LOCAL_RBAC_TABLE_DEFINITION, LOCAL_AUDIT_TABLE_DEFINITION]
+      : [...TABLE_DEFINITIONS, LOCAL_AUDIT_TABLE_DEFINITION, LOCAL_RBAC_TABLE_DEFINITION];
   console.log(`CUBE DynamoDB Local schema (${definitions.length} tables):`);
   for (const definition of definitions) {
     console.log(`- ${schemaSummary(definition)}`);
@@ -203,6 +233,7 @@ async function main() {
       console.log(`CREATED ${definition.TableName}`);
       created += 1;
     }
+    if (username) await bootstrap(client, username);
   } finally {
     client.destroy();
   }

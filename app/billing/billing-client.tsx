@@ -1,4 +1,6 @@
 "use client";
+
+import BillRelease from "./bill-release";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { FinancialReportingPanel, FinancialReportingSetup } from "./financial-reporting-panel";
@@ -421,7 +423,7 @@ function rcblBillingPeriodId(
   return String(171 + (fy - 2026) * 12 + monthIndex);
 }
 
-function RCBLShortPreview() {
+function RCBLShortPreview({ releaseEnabled }: { releaseEnabled: boolean }) {
   const [selectedFiscalYear, setSelectedFiscalYear] = useState("");
   const [selectedBillingMonth, setSelectedBillingMonth] = useState("");
   const billingPeriodId = rcblBillingPeriodId(
@@ -914,6 +916,10 @@ function RCBLShortPreview() {
           </>
         ) : null}
       </div>
+
+      {releaseEnabled && preview?.persisted && readOnlyView && preview.savedVersionId && billingPeriodId && !selectedHistoryVersion && (
+        <BillRelease key={preview.savedVersionId} period={Number(billingPeriodId)} reviewedVersion={preview.savedVersionId} />
+      )}
 
       {preview && !preview.persisted ? (
         <div className="rcbl-preview-alert">
@@ -1705,7 +1711,7 @@ function RCBLShortPreview() {
 // ============================================================
 // CLIENT
 // ============================================================
-export function BillingClient() {
+export function BillingClient({ releaseEnabled = false, administrationLink }: { releaseEnabled?: boolean; administrationLink?: React.ReactNode }) {
   const [activeTab, setActiveTab] =
     useState<ActiveTab>("customer-billing");
   const [customerBillingTab, setCustomerBillingTab] =
@@ -2685,6 +2691,7 @@ export function BillingClient() {
               {item.label === "Billing" && <nav className="ce-section-nav" aria-label="Billing sections">{billingSections}</nav>}
             </div>;
           })}
+          {administrationLink}
         </nav>
       </aside>
       <main className="ce-main billing-main">
@@ -2707,7 +2714,7 @@ export function BillingClient() {
       ==================================================== */}
       {activeTab === "customer-billing" && (
         <div className="billing-content customer-billing-content">
-          <RCBLShortPreview />
+          <RCBLShortPreview releaseEnabled={releaseEnabled} />
         </div>
       )}
       {activeTab === "accounting-reports" && (

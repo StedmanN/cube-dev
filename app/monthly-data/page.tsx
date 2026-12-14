@@ -1,3 +1,4 @@
+import AdministrationSidebarLink from "@/components/administration-sidebar-link";
 import DevUserMenu from "@/dev-only/auth/user-menu";
 // app/monthly-data/page.tsx
 
@@ -2766,6 +2767,7 @@ export default async function MonthlyDataPage({
 
             )}
 
+          <AdministrationSidebarLink userId={session.user.id} />
           </nav>
 
           {/* =================================================

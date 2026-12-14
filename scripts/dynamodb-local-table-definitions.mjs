@@ -30,6 +30,8 @@ function table(TableName, primaryKey, secondaryIndexes = []) {
   };
 }
 
+export const LOCAL_RBAC_TABLE_DEFINITION = table("p72-CUBE-RBAC", [hash("PK", "S"), range("SK", "S")]);
+
 export const LOCAL_AUDIT_TABLE_DEFINITION = table("p72-CUBE-AUDIT", [hash("PK", "S"), range("SK", "S")]);
 
 export const TABLE_DEFINITIONS = [

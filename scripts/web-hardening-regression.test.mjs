@@ -23,7 +23,7 @@ function load(path, doubles = {}) {
 }
 
 const nextConfig = load("next.config.ts").default;
-const { config } = load("proxy.ts", { "@/lib/app-session": {} });
+const { config } = load("proxy.ts", { "@/lib/app-session": {}, "@/lib/auth-mode": {}, "@/lib/cube-rbac": {} });
 const bodyReader = load("lib/bounded-request-body.ts");
 const { readCsvUploadForm } = load("lib/csv-upload-request.ts", { "./bounded-request-body": bodyReader });
 const jsonMutation = load("lib/json-mutation-request.ts", { "./bounded-request-body": bodyReader });

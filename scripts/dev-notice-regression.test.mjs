@@ -42,7 +42,7 @@ const noticeDialog = load("components/notice-dialog.tsx", { "@/lib/notice-and-co
 const secret = "a".repeat(64);
 const user = { username: "notice-test", passwordHash: "fixture-hash", enabled: true };
 
-function fixture(storeOverrides = {}, auditOverride) {
+function fixture(storeOverrides = {}, auditOverride, hasAccess = true) {
   const cookieJar = new Map();
   const activeSessions = new Set();
   const auditEvents = [];
@@ -50,6 +50,10 @@ function fixture(storeOverrides = {}, auditOverride) {
   let verificationCount = 0;
   const session = load("dev-only/auth/session.ts", {
     "server-only": {},
+    "@/lib/cube-rbac": {
+      findDevLogin: async username => username === user.username ? user : null,
+      resolveCubeAccess: async () => hasAccess ? { staff: true } : null,
+    },
     "@/lib/auth-mode": authMode,
     "@/lib/notice-and-consent": notice,
     "./audit": audit,
@@ -91,6 +95,7 @@ function fixture(storeOverrides = {}, auditOverride) {
     "server-only": {},
     "@/lib/auth-mode": authMode,
     "@/lib/auth": { auth: () => assert.fail("Dev must use local auth") },
+    "@/lib/cube-rbac": { resolveCubeAccess: async () => ({ staff: true, administrator: true }) },
     "@/dev-only/auth/session": session,
   });
   return {
@@ -139,6 +144,7 @@ async function openDevSession(session) {
 test("the notice overlays a locked login and requires a checkbox before continuing", async () => {
   const { actions, appSession, session } = fixture();
   const { default: home } = load("app/page.tsx", {
+    "@/lib/cube-rbac": {}, "@/components/access-denied-dialog": { default: () => null },
     "@/lib/auth": {},
     "@/lib/auth-mode": authMode,
     "@/lib/app-session": appSession,
@@ -240,6 +246,8 @@ test("manual logout revokes saved session cookies across server loads and leaves
   restarted.setCookie(activity, activityCookie);
   assert.equal(await restarted.appSession.getAppSession(), null);
   const { proxy } = load("proxy.ts", {
+    "@/lib/auth-mode": authMode,
+    "@/lib/cube-rbac": { resolveCubeAccess: async () => ({ staff: true, administrator: true }) },
     "@/lib/app-session": restarted.appSession,
     "next/server": { NextResponse: Response },
   });
@@ -377,10 +385,13 @@ test("an acknowledgment of activity for an earlier login cannot extend a newer l
 test("protected page and API reject signed cookies with missing or outdated acknowledgment", async () => {
   const { appSession, setCookie } = fixture();
   const { proxy } = load("proxy.ts", {
+    "@/lib/auth-mode": authMode,
+    "@/lib/cube-rbac": { resolveCubeAccess: async () => ({ staff: true, administrator: true }) },
     "@/lib/app-session": appSession,
     "next/server": { NextResponse: Response },
   });
   const crosswalk = load("app/api/billing/3556/accounting-crosswalk/route.ts", {
+    "@/lib/auth-mode": authMode,
     "@/lib/app-session": appSession,
     "@/lib/dynamo": { ddb: { send: () => assert.fail("Unauthorized request must not reach DynamoDB") } },
     "@/lib/reporting-crosswalk": {},
@@ -469,4 +480,12 @@ test("the four Dev auth events are recorded, with duplicate idle checks and logo
   for (const secret of [original, rawSessionId, "sensitive-test-password", user.passwordHash]) {
     assert.equal(stored.includes(secret), false);
   }
+});
+
+test("valid Dev credentials without a CUBE role return to sign-in without issuing a session", async () => {
+  const { actions, session, readCookie, auditEvents } = fixture({}, undefined, false);
+  await session.setDevNoticeAcknowledgment();
+  await assert.rejects(actions.devLogin(signInForm()), { message: "/?devLogin=no-access" });
+  assert.equal(readCookie(), undefined);
+  assert.deepEqual(auditEvents, [{ event: "sign_in_failed", reason: "no_cube_access" }]);
 });

@@ -10,7 +10,7 @@ import { REAL_PROPERTY_INTEGRATION_TEST_NAMESPACE } from "@/lib/real-property-ta
 
 type Event =
   | { event: "sign_in"; actor: string; sessionId: string }
-  | { event: "sign_in_failed"; reason: "invalid_request" | "credentials_rejected" | "rate_limited" | "notice_required" | "session_unavailable" }
+  | { event: "sign_in_failed"; reason: "invalid_request" | "credentials_rejected" | "rate_limited" | "notice_required" | "session_unavailable" | "no_cube_access" }
   | { event: "idle_timeout"; actor: string; sessionId: string; deadline: number }
   | { event: "logout"; actor: string; sessionId: string };
 

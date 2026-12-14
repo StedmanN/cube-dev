@@ -1,11 +1,17 @@
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
-import { scrypt, timingSafeEqual } from "node:crypto";
+import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 const deriveKey = promisify(scrypt);
 
-export async function verifyDevCredentials(username, password) {
+const scryptOptions = { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 };
+
+export async function hashDevPassword(password) {
+  const salt = randomBytes(16).toString("hex");
+  const key = await deriveKey(password, salt, 64, scryptOptions);
+  return ["scrypt", 131072, 8, 1, salt, key.toString("hex")].join("$");
+}
+
+export async function verifyDevCredentials(username, password, user) {
   if (
     typeof username !== "string" ||
     typeof password !== "string" ||
@@ -14,33 +20,6 @@ export async function verifyDevCredentials(username, password) {
   ) {
     return null;
   }
-
-  let config;
-
-  try {
-    const file = resolve(process.cwd(), ".dev-auth", "users.json");
-    config = JSON.parse(await readFile(file, "utf8"));
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    throw new Error("Unable to read the dev user configuration.");
-  }
-
-  if (!Array.isArray(config.users)) {
-    throw new Error("The dev user configuration needs a users array.");
-  }
-
-  const matches = config.users.filter(
-    (user) =>
-      typeof user?.username === "string" &&
-      user.username.trim().toLowerCase() ===
-        username.trim().toLowerCase(),
-  );
-
-  if (matches.length > 1) {
-    throw new Error("Duplicate usernames in the dev user configuration.");
-  }
-
-  const user = matches[0];
 
   const parts =
     typeof user?.passwordHash === "string"
@@ -57,12 +36,7 @@ export async function verifyDevCredentials(username, password) {
     "hex",
   );
 
-  const actual = await deriveKey(password, salt, 64, {
-    N: 131072,
-    r: 8,
-    p: 1,
-    maxmem: 256 * 1024 * 1024,
-  });
+  const actual = await deriveKey(password, salt, 64, scryptOptions);
 
   if (!timingSafeEqual(actual, expected) || !eligible) {
     return null;

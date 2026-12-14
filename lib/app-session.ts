@@ -1,14 +1,21 @@
 import "server-only";
 
 import { auth } from "@/lib/auth";
+import { resolveCubeAccess } from "@/lib/cube-rbac";
 import { isLocalAuth } from "@/lib/auth-mode";
 
 // DEV ONLY: exclude this connection from production promotion.
 import { getDevSession } from "@/dev-only/auth/session";
 
-export async function getAppSession() {
+export async function getAuthenticatedSession() {
   if (isLocalAuth) return getDevSession();
   return auth();
+}
+
+export async function getAppSession(scope: "staff" | "authenticated" = "staff") {
+  const session = await getAuthenticatedSession();
+  if (scope === "authenticated" || !isLocalAuth || !session?.user) return session;
+  return (await resolveCubeAccess(session.user.id))?.staff ? session : null;
 }
 
 export async function requireAppSession() {

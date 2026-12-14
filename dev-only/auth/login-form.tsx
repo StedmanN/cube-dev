@@ -24,7 +24,7 @@ export default function DevLoginForm({
     >
       {status === "failed" && (
         <p role="alert">
-          Unable to sign in. Check your username and password.
+          Unable to sign in. Check your email address and password.
         </p>
       )}
 
@@ -35,7 +35,7 @@ export default function DevLoginForm({
         </p>
       )}
 
-      <label htmlFor="dev-username">Username</label>
+      <label htmlFor="dev-username">Email address</label>
       <input
         id="dev-username"
         name="username"
