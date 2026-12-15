@@ -54,10 +54,11 @@ import { ddb } from "@/lib/dynamo";
 
 import { usesPeriodSnapshot } from "@/lib/real-property-effective-core";
 import {
-  filterActiveRealPropertyRecords,
   getRealPropertyPeriodState,
   logicalMonthlyRpId,
 } from "@/lib/real-property-snapshot";
+
+import { selectSnapshotRecords } from "@/lib/real-property-snapshot-core";
 
 import { DashboardClient, type DashboardData } from "./dashboard-client";
 
@@ -347,1186 +348,615 @@ function getReadingConsumption(item: Item): number {
 
 // ============================================================
 
-async function scanAll(
-
-  tableName: string,
-
-  projectionExpression?: string,
-
-): Promise<Item[]> {
-
+async function scanAll(tableName: string, projectionExpression?: string): Promise<Item[]> {
   const items: Item[] = [];
-
-  let exclusiveStartKey:
-
-    | ScanCommandInput["ExclusiveStartKey"]
-
-    | undefined;
-
+  let exclusiveStartKey: ScanCommandInput["ExclusiveStartKey"] | undefined;
   do {
-
     const result = await ddb.send(
-
       new ScanCommand({
-
         TableName: tableName,
-
         ProjectionExpression: projectionExpression,
-
         ExclusiveStartKey: exclusiveStartKey,
-
       }),
-
     );
-
     items.push(...((result.Items ?? []) as Item[]));
-
     exclusiveStartKey = result.LastEvaluatedKey;
-
   } while (exclusiveStartKey);
-
   return items;
-
 }
-
 // ============================================================
-
 // QUERY BY FY
-
 // Meter readings and invoices already use fy-index.
-
 // ============================================================
-
 async function queryByFY(
-
   tableName: string,
-
   fy: string,
-
   projectionExpression: string,
-
 ): Promise<Item[]> {
-
   const items: Item[] = [];
-
-  let exclusiveStartKey:
-
-    | QueryCommandInput["ExclusiveStartKey"]
-
-    | undefined;
-
+  let exclusiveStartKey: QueryCommandInput["ExclusiveStartKey"] | undefined;
   do {
-
     const result = await ddb.send(
-
       new QueryCommand({
-
         TableName: tableName,
-
         IndexName: FY_INDEX,
-
         KeyConditionExpression: "#fy = :fy",
-
         ExpressionAttributeNames: {
-
           "#fy": "fy",
-
         },
-
         ExpressionAttributeValues: {
-
           ":fy": Number(fy),
-
         },
-
         ProjectionExpression: projectionExpression,
-
         ExclusiveStartKey: exclusiveStartKey,
-
       }),
-
     );
-
     items.push(...((result.Items ?? []) as Item[]));
-
     exclusiveStartKey = result.LastEvaluatedKey;
-
   } while (exclusiveStartKey);
-
   return items;
-
 }
 
-// ============================================================
-
-// QUERY BY BILLING PERIOD
-
-// Used by estimates and monthly RP.
-
-// ============================================================
+// Project only the fields required by the dashboard. Versioned writes use
+// a canonical DataVersion; unversioned rows retain the original trim semantics.
+function projection(fields: string[]) {
+  const names = Object.fromEntries(fields.map((field, index) => [`#p${index}`, field]));
+  return {
+    ProjectionExpression: Object.keys(names).join(", "),
+    ExpressionAttributeNames: names,
+  };
+}
 
 async function queryByBillingPeriod(
-
   tableName: string,
-
   billingPeriodId: number,
-
+  version: string | null,
+  fields: string[],
 ): Promise<Item[]> {
-
   const items: Item[] = [];
-
-  let exclusiveStartKey:
-
-    | QueryCommandInput["ExclusiveStartKey"]
-
-    | undefined;
-
+  const projected = projection(fields);
+  let exclusiveStartKey: QueryCommandInput["ExclusiveStartKey"];
   do {
-
     const result = await ddb.send(
-
       new QueryCommand({
-
         TableName: tableName,
-
         IndexName: BILLING_PERIOD_INDEX,
-
         KeyConditionExpression: "#bp = :bp",
-
+        ...projected,
         ExpressionAttributeNames: {
-
+          ...projected.ExpressionAttributeNames,
           "#bp": "billing_period_id",
-
+          ...(version !== null ? { "#version": "DataVersion" } : {}),
         },
-
         ExpressionAttributeValues: {
-
           ":bp": billingPeriodId,
-
+          ...(version !== null ? { ":version": version } : {}),
         },
-
+        ...(version !== null ? { FilterExpression: "#version = :version" } : {}),
         ExclusiveStartKey: exclusiveStartKey,
-
       }),
-
     );
-
     items.push(...((result.Items ?? []) as Item[]));
-
     exclusiveStartKey = result.LastEvaluatedKey;
-
   } while (exclusiveStartKey);
-
-  return filterActiveRealPropertyRecords(tableName, billingPeriodId, items);
-
+  return selectSnapshotRecords(items, version === null ? null : { ActiveDataVersion: version });
 }
-
-// ============================================================
-
-// SHORT-LIVED SERVER CACHE
-
-//
-
-// The dashboard remains dynamic, but expensive DynamoDB reads are
-
-// reused briefly across navigation/refreshes. This keeps newly
-
-// imported data reasonably fresh without rebuilding the dashboard
-
-// from scratch on every request.
-
-//
-
-// Change these values if you want a different freshness window.
-
-// ============================================================
 
 const DASHBOARD_CACHE_SECONDS = 30;
-
-const REFERENCE_CACHE_SECONDS = 120;
-
-const loadMetersCached = unstable_cache(
-
-  async () =>
-
-    scanAll(
-
-      METERS_TABLE,
-
-      [
-
-        "meterid",
-
-        "utility_type_cd",
-
-        "ZeroReadingStreak",
-
-        "zerostreak",
-
-        "ZeroStreak",
-
-      ].join(", "),
-
-    ),
-
-  ["cube-dashboard-meters"],
-
-  { revalidate: REFERENCE_CACHE_SECONDS },
-
-);
-
-const loadReadingsByFYCached = unstable_cache(
-
-  async (fy: string) =>
-
-    queryByFY(
-
-      METER_READINGS_TABLE,
-
-      fy,
-
-      [
-
-        "meterid",
-
-        "fy",
-
-        "billing_month_nm",
-
-        "billing_period_id",
-
-        "consumption",
-
-        "adjusted_consumption",
-
-        "used_in_calculation",
-
-        "meter_correction_rule_cd",
-
-      ].join(", "),
-
-    ),
-
-  ["cube-dashboard-readings-by-fy"],
-
-  { revalidate: DASHBOARD_CACHE_SECONDS },
-
-);
-
-const loadInvoicesByFYCached = unstable_cache(
-
-  async (fy: string) =>
-
-    queryByFY(
-
-      INVOICES_TABLE,
-
-      fy,
-
-      [
-
-        "fy",
-
-        "billing_month_nm",
-
-        "billing_period_id",
-
-        "utility_type_cd",
-
-        "consumption",
-
-        "consumption_um",
-
-        "charge",
-
-      ].join(", "),
-
-    ),
-
-  ["cube-dashboard-invoices-by-fy"],
-
-  { revalidate: DASHBOARD_CACHE_SECONDS },
-
-);
-
-const loadEstimatesByBillingPeriodCached = unstable_cache(
-
-  async (billingPeriodId: number) =>
-
-    queryByBillingPeriod(ESTIMATES_TABLE, billingPeriodId),
-
-  ["cube-dashboard-estimates-by-billing-period"],
-
-  { revalidate: DASHBOARD_CACHE_SECONDS },
-
-);
-
-const loadMonthlyRPByBillingPeriodCached = unstable_cache(
-
-  async (billingPeriodId: number) =>
-
-    queryByBillingPeriod(RP_MONTHLY_TABLE, billingPeriodId),
-
-  ["cube-dashboard-rp-monthly-by-billing-period"],
-
-  { revalidate: DASHBOARD_CACHE_SECONDS },
-
-);
-
-// ============================================================
-
-// LEGACY RP
-
-//
-
-// Legacy RP is an annual FY snapshot. It does not use the
-
-// monthly billing_period_id field used by current RP.
-
-// ============================================================
-
-async function loadLegacyRP(fy: number): Promise<Item[]> {
-
-  const allLegacy = await scanAll(RP_LEGACY_TABLE);
-
-  return allLegacy.filter(
-
-    (item) => numberValue(item.FY ?? item.fy) === fy,
-
+const SNAPSHOT_CACHE_SECONDS = 300;
+
+const loadMeters = () =>
+  scanAll(
+    METERS_TABLE,
+    ["meterid", "utility_type_cd", "ZeroReadingStreak", "zerostreak", "ZeroStreak"].join(", "),
+  );
+const loadReadingsByFY = (fy: string) =>
+  queryByFY(
+    METER_READINGS_TABLE,
+    fy,
+    [
+      "meterid",
+      "fy",
+      "billing_month_nm",
+      "billing_period_id",
+      "consumption",
+      "adjusted_consumption",
+      "used_in_calculation",
+    ].join(", "),
+  );
+const loadInvoicesByFY = (fy: string) =>
+  queryByFY(
+    INVOICES_TABLE,
+    fy,
+    [
+      "fy",
+      "billing_month_nm",
+      "billing_period_id",
+      "utility_type_cd",
+      "consumption",
+      "consumption_um",
+      "charge",
+    ].join(", "),
   );
 
+type WorkingPeriod = {
+  billingPeriodId: number | null;
+  metered: number;
+  invoiced: number;
+  estimated: number;
+  invoiceCharges: number;
+  readingCount: number;
+  invoiceCount: number;
+  meterByUtility: Map<string, number>;
+  invoiceByUtility: Map<string, number>;
+  estimateByUtility: Map<string, number>;
+  invoiceChargeByUtility: Map<string, number>;
+};
+
+function ensurePeriod(workingPeriods: Map<string, WorkingPeriod>, month: string): WorkingPeriod {
+  const existing = workingPeriods.get(month);
+  if (existing) {
+    return existing;
+  }
+  const created: WorkingPeriod = {
+    billingPeriodId: null,
+    metered: 0,
+    invoiced: 0,
+    estimated: 0,
+    invoiceCharges: 0,
+    readingCount: 0,
+    invoiceCount: 0,
+    meterByUtility: new Map(),
+    invoiceByUtility: new Map(),
+    estimateByUtility: new Map(),
+    invoiceChargeByUtility: new Map(),
+  };
+  workingPeriods.set(month, created);
+  return created;
 }
 
-// ============================================================
+const loadFYCoreCached = unstable_cache(
+  async (fy: string) => {
+    const [meterItems, readingItems, invoiceItems] = await Promise.all([
+      loadMeters(),
+      loadReadingsByFY(fy),
+      loadInvoicesByFY(fy),
+    ]);
+    const meterUtility = new Map<string, string>();
+    for (const item of meterItems) {
+      const meterId = text(item.meterid);
+      if (!meterId) {
+        continue;
+      }
+      meterUtility.set(meterId, text(item.utility_type_cd).toUpperCase() || "UNKNOWN");
+    }
+    // ----------------------------------------------------------
+    // Build billing period map from readings + invoices
+    // ----------------------------------------------------------
+    const workingPeriods = new Map<string, WorkingPeriod>();
+    for (const item of readingItems) {
+      const month = text(item.billing_month_nm);
+      if (!month) {
+        continue;
+      }
+      const period = ensurePeriod(workingPeriods, month);
+      const billingPeriodId = numberValue(item.billing_period_id);
+      // Keep billing-period discovery independent of whether
+      // this particular reading is used in calculations.
+      if (billingPeriodId > 0 && period.billingPeriodId === null) {
+        period.billingPeriodId = billingPeriodId;
+      }
+      // Only approved/used readings contribute to dashboard totals.
+      if (numberValue(item.used_in_calculation) !== 1) {
+        continue;
+      }
+      const meterId = text(item.meterid);
+      const utility = meterUtility.get(meterId) ?? "UNKNOWN";
+      const rawConsumption = getReadingConsumption(item);
+      // NG meter consumption is stored in CF.
+      // Convert raw or adjusted NG consumption to MMBtu before totals.
+      const consumption =
+        utility === "NG" ? rawConsumption * NATURAL_GAS_MMBTU_PER_CF : rawConsumption;
+      period.metered += consumption;
+      period.readingCount += 1;
+      period.meterByUtility.set(utility, (period.meterByUtility.get(utility) ?? 0) + consumption);
+    }
+    for (const item of invoiceItems) {
+      const month = text(item.billing_month_nm);
+      if (!month) {
+        continue;
+      }
+      const period = ensurePeriod(workingPeriods, month);
+      const billingPeriodId = numberValue(item.billing_period_id);
+      if (billingPeriodId > 0 && period.billingPeriodId === null) {
+        period.billingPeriodId = billingPeriodId;
+      }
+      const rawConsumption = numberValue(item.consumption);
+      const charge = numberValue(item.charge);
+      const utility = text(item.utility_type_cd).toUpperCase() || "UNKNOWN";
+      // Canonical dashboard units:
+      // EL = KWH, NG = MMBtu, PW/SS = KGAL.
+      const consumption = normalizeInvoiceConsumption(utility, rawConsumption, item.consumption_um);
+      period.invoiced += consumption;
+      period.invoiceCharges += charge;
+      period.invoiceCount += 1;
+      period.invoiceByUtility.set(
+        utility,
+        (period.invoiceByUtility.get(utility) ?? 0) + consumption,
+      );
+      period.invoiceChargeByUtility.set(
+        utility,
+        (period.invoiceChargeByUtility.get(utility) ?? 0) + charge,
+      );
+    }
+    const zeroReadingMeters = meterItems.filter((item) => {
+      const streak = numberValue(item.ZeroReadingStreak ?? item.zerostreak ?? item.ZeroStreak);
+      return streak > 0;
+    }).length;
 
-// DATA LOAD
+    // Next's data cache is JSON based. Cache totals, not whole FY datasets.
+    return {
+      zeroReadingMeters,
+      periods: Array.from(workingPeriods, ([month, period]) => ({
+        month,
+        ...period,
+        meterByUtility: Array.from(period.meterByUtility),
+        invoiceByUtility: Array.from(period.invoiceByUtility),
+        estimateByUtility: Array.from(period.estimateByUtility),
+        invoiceChargeByUtility: Array.from(period.invoiceChargeByUtility),
+      })),
+    };
+  },
+  ["cube-dashboard-fy-totals-v2"],
+  { revalidate: DASHBOARD_CACHE_SECONDS },
+);
 
-// ============================================================
+const ESTIMATE_FIELDS = [
+  "DataVersion",
+  "EstimatedUsage",
+  "UtilityType",
+  "FY",
+  "fy",
+  "IntensityFY",
+  "SourceMonthlyRPID",
+  "MonthlyRPID",
+  "SourceLegacyRPID",
+  "LegacyRPID",
+];
+const RP_FIELDS = [
+  "DataVersion",
+  "FY",
+  "fy",
+  "LogicalMonthlyRPID",
+  "MonthlyRPID",
+  "LegacyRPID",
+  "CustomerID",
+  "FacilityID",
+  "CategoryCode",
+  "EL",
+  "ELUsage",
+  "NG",
+  "NGUsage",
+  "PW",
+  "PWUsage",
+  "SS",
+  "SSUsage",
+];
+
+function intensityKey(source: string, utility: string) {
+  return JSON.stringify([source, utility]);
+}
+
+function summarizeEstimates(items: Item[]) {
+  let total = 0;
+  let priorFYIntensityFallbacks = 0;
+  const byUtility = new Map<string, number>();
+  const intensityKeys = new Set<string>();
+  for (const item of items) {
+    const usage = numberValue(item.EstimatedUsage);
+    const utility = text(item.UtilityType).toUpperCase();
+    total += usage;
+    const bucket = utility || "UNKNOWN";
+    byUtility.set(bucket, (byUtility.get(bucket) ?? 0) + usage);
+    const estimateFY = numberValue(item.FY ?? item.fy);
+    const intensityFY = numberValue(item.IntensityFY);
+    if (intensityFY > 0 && estimateFY > 0 && intensityFY < estimateFY) {
+      priorFYIntensityFallbacks += 1;
+    }
+    const source =
+      text(item.SourceMonthlyRPID) ||
+      text(item.MonthlyRPID) ||
+      text(item.SourceLegacyRPID) ||
+      text(item.LegacyRPID);
+    if (source) intensityKeys.add(intensityKey(source, utility));
+  }
+  return {
+    count: items.length,
+    total,
+    byUtility: Array.from(byUtility),
+    priorFYIntensityFallbacks,
+    intensityKeys: Array.from(intensityKeys),
+  };
+}
+
+function summarizeRP(items: Item[], monthly: boolean) {
+  let customerMapped = 0;
+  let facilityMapped = 0;
+  let categoryMapped = 0;
+  let missingCategoryMappings = 0;
+  const expectedIntensityKeys: string[] = [];
+  for (const item of items) {
+    if (text(item.CustomerID)) customerMapped++;
+    if (text(item.FacilityID)) facilityMapped++;
+    if (text(item.CategoryCode)) categoryMapped++;
+    const utilities = [
+      ["EL", item.EL ?? item.ELUsage],
+      ["NG", item.NG ?? item.NGUsage],
+      ["PW", item.PW ?? item.PWUsage],
+      ["SS", item.SS ?? item.SSUsage],
+    ] as const;
+    const enabled = utilities.filter(([, flag]) => isEnabledFlag(flag));
+    if (enabled.length && !text(item.CategoryCode)) missingCategoryMappings++;
+    const source =
+      (monthly ? logicalMonthlyRpId(item) : text(item.MonthlyRPID)) || text(item.LegacyRPID);
+    if (source) {
+      for (const [utility] of enabled) expectedIntensityKeys.push(intensityKey(source, utility));
+    }
+  }
+  return {
+    count: items.length,
+    customerMapped,
+    facilityMapped,
+    categoryMapped,
+    missingCategoryMappings,
+    expectedIntensityKeys,
+  };
+}
+
+type EstimateSummary = ReturnType<typeof summarizeEstimates>;
+type RPSummary = ReturnType<typeof summarizeRP>;
+
+// GSI reads are eventually consistent. Don't retain a partially visible
+// active generation in the cache; return the current result and retry later.
+class IncompleteSnapshot<T> extends Error {
+  constructor(readonly summary: T) {
+    super("Dashboard snapshot not fully visible yet");
+  }
+}
+
+function snapshotSummaryCache<T extends { count: number }>(
+  name: string,
+  read: (id: number, version: string | null) => Promise<T>,
+) {
+  const unversioned = unstable_cache(
+    async (id: number) => read(id, null),
+    [name, "unversioned-v2"],
+    { revalidate: DASHBOARD_CACHE_SECONDS },
+  );
+  const versioned = unstable_cache(
+    async (id: number, version: string, expectedCount: number) => {
+      const summary = await read(id, version);
+      if (summary.count !== expectedCount) throw new IncompleteSnapshot(summary);
+      return summary;
+    },
+    [name, "versioned-v2"],
+    { revalidate: SNAPSHOT_CACHE_SECONDS },
+  );
+  return async (id: number, version: string | null, expectedCount?: number): Promise<T> => {
+    if (version === null) return unversioned(id);
+    if (
+      typeof expectedCount !== "number" ||
+      !Number.isInteger(expectedCount) ||
+      expectedCount < 0
+    ) {
+      return read(id, version);
+    }
+    try {
+      return await versioned(id, version, expectedCount);
+    } catch (error) {
+      if (error instanceof IncompleteSnapshot) return error.summary as T;
+      throw error;
+    }
+  };
+}
+
+const loadEstimateSummary = snapshotSummaryCache<EstimateSummary>(
+  "cube-dashboard-estimate-summary",
+  async (id, version) =>
+    summarizeEstimates(await queryByBillingPeriod(ESTIMATES_TABLE, id, version, ESTIMATE_FIELDS)),
+);
+
+const loadMonthlyRPSummary = snapshotSummaryCache<RPSummary>(
+  "cube-dashboard-monthly-rp-summary",
+  async (id, version) =>
+    summarizeRP(await queryByBillingPeriod(RP_MONTHLY_TABLE, id, version, RP_FIELDS), true),
+);
+
+const loadLegacyRPSummary = unstable_cache(
+  async (fy: number) => {
+    const fields = projection(RP_FIELDS);
+    const items: Item[] = [];
+    let exclusiveStartKey: ScanCommandInput["ExclusiveStartKey"];
+    do {
+      const result = await ddb.send(
+        new ScanCommand({
+          TableName: RP_LEGACY_TABLE,
+          ...fields,
+          ExclusiveStartKey: exclusiveStartKey,
+        }),
+      );
+      items.push(
+        ...((result.Items ?? []) as Item[]).filter(
+          (item) => numberValue(item.FY ?? item.fy) === fy,
+        ),
+      );
+      exclusiveStartKey = result.LastEvaluatedKey;
+    } while (exclusiveStartKey);
+    return summarizeRP(items, false);
+  },
+  ["cube-dashboard-legacy-rp-summary-v2"],
+  { revalidate: DASHBOARD_CACHE_SECONDS },
+);
 
 async function loadDashboardData(
-
   selectedFY: string,
-
   selectedMonth: string,
-
 ): Promise<DashboardData> {
-
-  // ----------------------------------------------------------
-
-  // Core FY data
-
-  // ----------------------------------------------------------
-
-  const [
-
-    meterItems,
-
-    readingItems,
-
-    invoiceItems,
-
-  ] = await Promise.all([
-
-    loadMetersCached(),
-
-    loadReadingsByFYCached(selectedFY),
-
-    loadInvoicesByFYCached(selectedFY),
-
-  ]);
-
-  // ----------------------------------------------------------
-
-  // Meter -> utility lookup
-
-  // ----------------------------------------------------------
-
-  const meterUtility = new Map<string, string>();
-
-  for (const item of meterItems) {
-
-    const meterId = text(item.meterid);
-
-    if (!meterId) {
-
-      continue;
-
-    }
-
-    meterUtility.set(
-
-      meterId,
-
-      text(item.utility_type_cd).toUpperCase() || "UNKNOWN",
-
-    );
-
-  }
-
-  // ----------------------------------------------------------
-
-  // Build billing period map from readings + invoices
-
-  // ----------------------------------------------------------
-
-  type WorkingPeriod = {
-
-    billingPeriodId: number | null;
-
-    metered: number;
-
-    invoiced: number;
-
-    estimated: number;
-
-    invoiceCharges: number;
-
-    readingCount: number;
-
-    approvedCount: number;
-
-    correctedCount: number;
-
-    invoiceCount: number;
-
-    meterByUtility: Map<string, number>;
-
-    invoiceByUtility: Map<string, number>;
-
-    estimateByUtility: Map<string, number>;
-
-    invoiceChargeByUtility: Map<string, number>;
-
-  };
-
-  const workingPeriods = new Map<string, WorkingPeriod>();
-
-  function ensurePeriod(month: string): WorkingPeriod {
-
-    const existing = workingPeriods.get(month);
-
-    if (existing) {
-
-      return existing;
-
-    }
-
-    const created: WorkingPeriod = {
-
-      billingPeriodId: null,
-
-      metered: 0,
-
-      invoiced: 0,
-
-      estimated: 0,
-
-      invoiceCharges: 0,
-
-      readingCount: 0,
-
-      approvedCount: 0,
-
-      correctedCount: 0,
-
-      invoiceCount: 0,
-
-      meterByUtility: new Map(),
-
-      invoiceByUtility: new Map(),
-
-      estimateByUtility: new Map(),
-
-      invoiceChargeByUtility: new Map(),
-
-    };
-
-    workingPeriods.set(month, created);
-
-    return created;
-
-  }
-
-  for (const item of readingItems) {
-
-  const month = text(item.billing_month_nm);
-
-  if (!month) {
-
-    continue;
-
-  }
-
-  const period = ensurePeriod(month);
-
-  const billingPeriodId = numberValue(item.billing_period_id);
-
-  // Keep billing-period discovery independent of whether
-
-  // this particular reading is used in calculations.
-
-  if (
-
-    billingPeriodId > 0 &&
-
-    period.billingPeriodId === null
-
-  ) {
-
-    period.billingPeriodId = billingPeriodId;
-
-  }
-
-  // ----------------------------------------------------------
-
-  // Readings marked used_in_calculation = 1 or 0 contribute
-
-  // to dashboard meter consumption.
-
-  // ----------------------------------------------------------
-
-  const usedInCalculation =
-
-      numberValue(item.used_in_calculation);
-
-    if (
-
-      usedInCalculation !== 1
-
-      // &&
-
-      // usedInCalculation !== 0
-
-    ) {
-
-      continue;
-
-    }
-
-  const meterId = text(item.meterid);
-
-    const utility =
-
-      meterUtility.get(meterId) ?? "UNKNOWN";
-
-    const rawConsumption =
-
-      getReadingConsumption(item);
-
-    // NG meter consumption is stored in CF.
-
-    // Convert raw or adjusted NG consumption to MMBtu before totals.
-
-    const consumption =
-
-      utility === "NG"
-
-        ? rawConsumption * NATURAL_GAS_MMBTU_PER_CF
-
-        : rawConsumption;
-
-    period.metered += consumption;
-
-    period.readingCount += 1;
-
-    period.approvedCount += 1;
-
-    if (
-
-      text(item.meter_correction_rule_cd) !== ""
-
-    ) {
-
-      period.correctedCount += 1;
-
-    }
-
-    period.meterByUtility.set(
-
-      utility,
-
-      (period.meterByUtility.get(utility) ?? 0) + consumption,
-
-    );
-
-}
-
-  for (const item of invoiceItems) {
-
-    const month = text(item.billing_month_nm);
-
-    if (!month) {
-
-      continue;
-
-    }
-
-    const period = ensurePeriod(month);
-
-    const billingPeriodId = numberValue(item.billing_period_id);
-
-    if (billingPeriodId > 0 && period.billingPeriodId === null) {
-
-      period.billingPeriodId = billingPeriodId;
-
-    }
-
-    const rawConsumption = numberValue(item.consumption);
-
-    const charge = numberValue(item.charge);
-
-    const utility = text(item.utility_type_cd).toUpperCase() || "UNKNOWN";
-
-    // Canonical dashboard units:
-
-    // EL = KWH, NG = MMBtu, PW/SS = KGAL.
-
-    const consumption = normalizeInvoiceConsumption(
-
-      utility,
-
-      rawConsumption,
-
-      item.consumption_um,
-
-    );
-
-    period.invoiced += consumption;
-
-    period.invoiceCharges += charge;
-
-    period.invoiceCount += 1;
-
-    period.invoiceByUtility.set(
-
-      utility,
-
-      (period.invoiceByUtility.get(utility) ?? 0) + consumption,
-
-    );
-
-    period.invoiceChargeByUtility.set(
-
-      utility,
-
-      (period.invoiceChargeByUtility.get(utility) ?? 0) + charge,
-
-    );
-
-  }
-
-  // ----------------------------------------------------------
-
-  // Estimates for each FY billing period
-
-  // ----------------------------------------------------------
-
-  const billingPeriodIds = Array.from(
-
-    new Set(
-
-      Array.from(workingPeriods.values())
-
-        .map((period) => period.billingPeriodId)
-
-        .filter(
-
-          (value): value is number =>
-
-            value !== null && Number.isInteger(value) && value > 0,
-
-        ),
-
-    ),
-
+  const core = await loadFYCoreCached(selectedFY);
+  const zeroReadingMeters = core.zeroReadingMeters;
+  const workingPeriods = new Map<string, WorkingPeriod>(
+    core.periods.map(({ month, ...period }) => [
+      month,
+      {
+        ...period,
+        meterByUtility: new Map(period.meterByUtility),
+        invoiceByUtility: new Map(period.invoiceByUtility),
+        estimateByUtility: new Map(period.estimateByUtility),
+        invoiceChargeByUtility: new Map(period.invoiceChargeByUtility),
+      },
+    ]),
   );
-
-  const estimateGroups = await Promise.all(
-    billingPeriodIds.map(async (billingPeriodId) => {
-      const state = await getRealPropertyPeriodState(billingPeriodId);
-      return state
-        ? queryByBillingPeriod(ESTIMATES_TABLE, billingPeriodId)
-        : loadEstimatesByBillingPeriodCached(billingPeriodId);
-    }),
-  );
-
-  const estimateItems = estimateGroups.flat();
-
   const monthByBillingPeriod = new Map<number, string>();
-
   workingPeriods.forEach((period, month) => {
-
-    if (period.billingPeriodId !== null) {
-
-      monthByBillingPeriod.set(period.billingPeriodId, month);
-
-    }
-
+    const id = period.billingPeriodId;
+    if (id !== null && Number.isInteger(id) && id > 0) monthByBillingPeriod.set(id, month);
   });
-
-  for (const item of estimateItems) {
-
-    const billingPeriodId = numberValue(item.billing_period_id);
-
-    const month =
-
-      monthByBillingPeriod.get(billingPeriodId) ||
-
-      text(item.BillingMonth);
-
-    if (!month) {
-
-      continue;
-
-    }
-
-    const period = ensurePeriod(month);
-
-    const estimatedUsage = numberValue(item.EstimatedUsage);
-
-    const utility = text(item.UtilityType).toUpperCase() || "UNKNOWN";
-
-    period.estimated += estimatedUsage;
-
-    period.estimateByUtility.set(
-
-      utility,
-
-      (period.estimateByUtility.get(utility) ?? 0) + estimatedUsage,
-
-    );
-
-  }
-
-  // ----------------------------------------------------------
-
-  // Selected period
-
-  // ----------------------------------------------------------
-
-  const selectedPeriod =
-
-    workingPeriods.get(selectedMonth) ?? ensurePeriod(selectedMonth);
-
-  const selectedBillingPeriodId =
-
-    selectedPeriod.billingPeriodId;
-
-  // ----------------------------------------------------------
-
-  // Selected-period RP
-
-  // Earlier periods use annual legacy RP until a month-specific override
-  // snapshot exists. The annual baseline remains unchanged.
-
-  // ----------------------------------------------------------
-
-  let realPropertyItems: Item[] = [];
-
+  const selectedPeriod = ensurePeriod(workingPeriods, selectedMonth);
+  const selectedBillingPeriodId = selectedPeriod.billingPeriodId;
+  // Read each authoritative pointer once, on every request. Reuse it across
+  // estimates and RP, so a newly activated snapshot never uses old cache data.
+  const states = new Map(
+    await Promise.all(
+      Array.from(
+        monthByBillingPeriod.keys(),
+        async (id) => [id, await getRealPropertyPeriodState(id)] as const,
+      ),
+    ),
+  );
   const selectedRpState =
-    selectedBillingPeriodId !== null
-      ? await getRealPropertyPeriodState(selectedBillingPeriodId)
-      : null;
-
-  if (
+    selectedBillingPeriodId === null ? null : (states.get(selectedBillingPeriodId) ?? null);
+  const [estimateGroups, rp] = await Promise.all([
+    Promise.all(
+      Array.from(monthByBillingPeriod, async ([id, month]) => {
+        const state = states.get(id);
+        const summary = await loadEstimateSummary(
+          id,
+          state?.ActiveDataVersion ?? null,
+          state?.ActiveEstimateCount,
+        );
+        const period = ensurePeriod(workingPeriods, month);
+        period.estimated = summary.total;
+        period.estimateByUtility = new Map(summary.byUtility);
+        return [id, summary] as const;
+      }),
+    ),
     selectedBillingPeriodId !== null &&
     usesPeriodSnapshot(selectedBillingPeriodId, selectedRpState !== null)
-  ) {
-    const selectedRpItems = selectedRpState
-      ? await queryByBillingPeriod(RP_MONTHLY_TABLE, selectedBillingPeriodId)
-      : await loadMonthlyRPByBillingPeriodCached(selectedBillingPeriodId);
-    realPropertyItems = selectedRpItems.map((item) => ({
-      ...item,
-      StorageMonthlyRPID: item.MonthlyRPID,
-      MonthlyRPID: logicalMonthlyRpId(item),
-    }));
-
-  } else {
-
-    realPropertyItems = await loadLegacyRP(Number(selectedFY));
-
-  }
-
-  const selectedEstimates =
-
-    selectedBillingPeriodId !== null
-
-      ? estimateItems.filter(
-
-          (item) =>
-
-            numberValue(item.billing_period_id) ===
-
-            selectedBillingPeriodId,
-
+      ? loadMonthlyRPSummary(
+          selectedBillingPeriodId,
+          selectedRpState?.ActiveDataVersion ?? null,
+          selectedRpState?.ActiveRecordCount,
         )
-
-      : [];
-
-  // ----------------------------------------------------------
-
-  // Processing status
-
-  // ----------------------------------------------------------
-
-  const realPropertyLoaded = realPropertyItems.length > 0;
-
-  const estimatesGenerated = selectedEstimates.length > 0;
-
+      : loadLegacyRPSummary(Number(selectedFY)),
+  ]);
+  const selectedEstimates =
+    selectedBillingPeriodId === null
+      ? undefined
+      : new Map(estimateGroups).get(selectedBillingPeriodId);
+  const estimateCount = selectedEstimates?.count ?? 0;
+  const estimateKeys = new Set(selectedEstimates?.intensityKeys ?? []);
+  const missingIntensityMappings = rp.expectedIntensityKeys.reduce(
+    (count, key) => count + (estimateKeys.has(key) ? 0 : 1),
+    0,
+  );
+  const {
+    count: rpRecords,
+    customerMapped,
+    facilityMapped,
+    categoryMapped,
+    missingCategoryMappings,
+  } = rp;
+  const priorFYIntensityFallbacks = selectedEstimates?.priorFYIntensityFallbacks ?? 0;
+  const realPropertyLoaded = rpRecords > 0;
+  const estimatesGenerated = estimateCount > 0;
   const meterDataLoaded = selectedPeriod.readingCount > 0;
-
   const invoicesLoaded = selectedPeriod.invoiceCount > 0;
-
-  // For now, validation attention is derived from readings not
-
-  // yet approved for calculation. This uses data already present
-
-  // in the meter-reading table and avoids inventing a separate
-
-  // validation table dependency.
-
   const validationReviews = 0;
 
-  // ----------------------------------------------------------
-
-  // Zero streak meter count
-
-  // ----------------------------------------------------------
-
-  const zeroReadingMeters = meterItems.filter((item) => {
-
-    const streak = numberValue(
-
-      item.ZeroReadingStreak ??
-
-        item.zerostreak ??
-
-        item.ZeroStreak,
-
-    );
-
-    return streak > 0;
-
-  }).length;
-
-  // ----------------------------------------------------------
-
-  // RP health
-
-  // ----------------------------------------------------------
-
-  const rpRecords = realPropertyItems.length;
-
-  const customerMapped = realPropertyItems.filter(
-
-    (item) => text(item.CustomerID) !== "",
-
-  ).length;
-
-  const facilityMapped = realPropertyItems.filter(
-
-    (item) => text(item.FacilityID) !== "",
-
-  ).length;
-
-  const categoryMapped = realPropertyItems.filter(
-
-    (item) => text(item.CategoryCode) !== "",
-
-  ).length;
-
-  const missingCategoryMappings = realPropertyItems.filter(
-
-    (item) => {
-
-      const hasEnabledUtility =
-
-        isEnabledFlag(item.EL ?? item.ELUsage) ||
-
-        isEnabledFlag(item.NG ?? item.NGUsage) ||
-
-        isEnabledFlag(item.PW ?? item.PWUsage) ||
-
-        isEnabledFlag(item.SS ?? item.SSUsage);
-
-      return hasEnabledUtility && text(item.CategoryCode) === "";
-
-    },
-
-  ).length;
-
-  const priorFYIntensityFallbacks = selectedEstimates.filter(
-
-    (item) => {
-
-      const estimateFY = numberValue(item.FY ?? item.fy);
-
-      const intensityFY = numberValue(item.IntensityFY);
-
-      return (
-
-        intensityFY > 0 &&
-
-        estimateFY > 0 &&
-
-        intensityFY < estimateFY
-
-      );
-
-    },
-
-  ).length;
-
-  const missingIntensityMappings = realPropertyItems.reduce(
-
-    (count, rp) => {
-
-      const sourceId =
-
-        text(rp.MonthlyRPID) ||
-
-        text(rp.LegacyRPID);
-
-      if (!sourceId) {
-
-        return count;
-
-      }
-
-      const expectedUtilities = [
-
-        ["EL", rp.EL ?? rp.ELUsage],
-
-        ["NG", rp.NG ?? rp.NGUsage],
-
-        ["PW", rp.PW ?? rp.PWUsage],
-
-        ["SS", rp.SS ?? rp.SSUsage],
-
-      ].filter(([, enabled]) => isEnabledFlag(enabled));
-
-      for (const [utility] of expectedUtilities) {
-
-        const found = selectedEstimates.some((estimate) => {
-
-          const estimateSource =
-
-            text(estimate.SourceMonthlyRPID) ||
-
-            text(estimate.MonthlyRPID) ||
-
-            text(estimate.SourceLegacyRPID) ||
-
-            text(estimate.LegacyRPID);
-
-          return (
-
-            estimateSource === sourceId &&
-
-            text(estimate.UtilityType).toUpperCase() === utility
-
-          );
-
-        });
-
-        if (!found) {
-
-          count += 1;
-
-        }
-
-      }
-
-      return count;
-
-    },
-
-    0,
-
-  );
-
-  // ----------------------------------------------------------
-
   // FY reconciliation trend
-
   // ----------------------------------------------------------
-
   const reconciliation = FISCAL_MONTHS.map((month) => {
-
     const period = workingPeriods.get(month);
-
     return {
-
       month,
-
       short: month.slice(0, 3),
-
       billingPeriodId: period?.billingPeriodId ?? null,
-
       metered: period?.metered ?? 0,
-
       invoiced: period?.invoiced ?? 0,
-
       estimated: period?.estimated ?? 0,
-
     };
-
   });
-
   // ----------------------------------------------------------
-
   // Utility reconciliation for selected month
-
   // ----------------------------------------------------------
-
-  const utilities = ["EL", "NG", "PW", "SS"].map(
-
-    (utility) => {
-
-      const metered =
-
-        selectedPeriod.meterByUtility.get(utility) ?? 0;
-
-      const invoiced =
-
-        selectedPeriod.invoiceByUtility.get(utility) ?? 0;
-
-      const estimated =
-
-        selectedPeriod.estimateByUtility.get(utility) ?? 0;
-
-      const invoiceCharges =
-
-        selectedPeriod.invoiceChargeByUtility.get(utility) ?? 0;
-
-      return {
-
-        utility,
-
-        name: UTILITY_NAMES[utility] ?? utility,
-
-        metered,
-
-        invoiced,
-
-        estimated,
-
-        invoiceCharges,
-
-        meterInvoiceVariance: variancePercent(
-
-          metered,
-
-          invoiced,
-
-        ),
-
-        invoiceEstimateVariance: variancePercent(
-
-          invoiced,
-
-          estimated,
-
-        ),
-
-        meterEstimateVariance: variancePercent(
-
-          metered,
-
-          estimated,
-
-        ),
-
-      };
-
-    },
-
-  );
-
+  const utilities = ["EL", "NG", "PW", "SS"].map((utility) => {
+    const metered = selectedPeriod.meterByUtility.get(utility) ?? 0;
+    const invoiced = selectedPeriod.invoiceByUtility.get(utility) ?? 0;
+    const estimated = selectedPeriod.estimateByUtility.get(utility) ?? 0;
+    const invoiceCharges = selectedPeriod.invoiceChargeByUtility.get(utility) ?? 0;
+    return {
+      utility,
+      name: UTILITY_NAMES[utility] ?? utility,
+      metered,
+      invoiced,
+      estimated,
+      invoiceCharges,
+      meterInvoiceVariance: variancePercent(metered, invoiced),
+      invoiceEstimateVariance: variancePercent(invoiced, estimated),
+      meterEstimateVariance: variancePercent(metered, estimated),
+    };
+  });
   // ----------------------------------------------------------
-
   // Final dashboard contract
-
   // ----------------------------------------------------------
-
   return {
-
     selectedFY,
-
     selectedMonth,
-
     billingPeriodId: selectedBillingPeriodId,
-
     fiscalYears: getFiscalYears(selectedFY),
-
     processing: {
-
       realPropertyLoaded,
-
       estimatesGenerated,
-
       meterDataLoaded,
-
       validationReviews,
-
       invoicesLoaded,
-
     },
-
     kpis: {
-
       meteredConsumption: selectedPeriod.metered,
-
       invoicedConsumption: selectedPeriod.invoiced,
-
       estimatedConsumption: selectedPeriod.estimated,
-
       invoiceCharges: selectedPeriod.invoiceCharges,
-
       validationReviews,
-
       zeroReadingMeters,
-
     },
-
     reconciliation,
-
     utilities,
-
     attention: {
-
       validationReviews,
-
       zeroReadingMeters,
-
       missingCategoryMappings,
-
       missingIntensityMappings,
-
     },
-
     realProperty: {
-
       records: rpRecords,
-
-      estimates: selectedEstimates.length,
-
+      estimates: estimateCount,
       customerMapped,
-
       facilityMapped,
-
       categoryMapped,
-
-      currentFYIntensities:
-
-        selectedEstimates.length - priorFYIntensityFallbacks,
-
+      currentFYIntensities: estimateCount - priorFYIntensityFallbacks,
       priorFYIntensityFallbacks,
-
     },
-
   };
-
 }
 
 // ============================================================
