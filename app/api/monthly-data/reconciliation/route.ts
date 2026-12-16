@@ -597,7 +597,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   // Production authentication (enable before deployment):
-  const session = await getAppSession();
+  const session = await getAppSession("write");
   if (!session?.user) {
     return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }

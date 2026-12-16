@@ -506,7 +506,7 @@ export async function POST(
 
     const session =
 
-      await getAppSession();
+      await getAppSession("write");
 
     if (!session?.user) {
 
@@ -754,7 +754,7 @@ export async function PUT(
 
     const session =
 
-      await getAppSession();
+      await getAppSession("write");
 
     if (!session?.user) {
 
@@ -1038,7 +1038,7 @@ export async function DELETE(
 
     const session =
 
-      await getAppSession();
+      await getAppSession("write");
 
     if (!session?.user) {
 

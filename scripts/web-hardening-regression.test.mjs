@@ -32,12 +32,12 @@ const uploads = ["meter-reading", "invoices/upload", "real-property/upload"];
 const maxBytes = 10 * 1024 * 1024;
 
 test("Next applies CSP and prevents caching on protected pages and APIs", async () => {
-  for (const path of ["/dashboard", "/billing", "/api/billing/rcbl-short/export"]) {
+  for (const path of ["/", "/dashboard", "/billing", "/api/billing/rcbl-short/export"]) {
     const response = await unstable_getResponseFromNextConfig({ url: origin + path, nextConfig });
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     assert.match(response.headers.get("content-security-policy"), /object-src 'none'; base-uri 'self'; frame-ancestors 'self'/);
   }
-  for (const path of ["/", "/_next/static/chunks/example.js"]) {
+  for (const path of ["/_next/static/chunks/example.js"]) {
     const response = await unstable_getResponseFromNextConfig({ url: origin + path, nextConfig });
     assert.equal(response.headers.get("cache-control"), null);
   }

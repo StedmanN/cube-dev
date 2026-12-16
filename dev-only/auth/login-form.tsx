@@ -31,7 +31,7 @@ export default function DevLoginForm({
       {status === "limited" && (
         <p role="alert">
           Sign-in attempts are temporarily limited.
-          Please wait and try again.
+          Please wait up to 15 minutes and try again.
         </p>
       )}
 

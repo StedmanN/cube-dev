@@ -44,7 +44,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const session = await getAppSession();
+  const session = await getAppSession("write");
   if (!session?.user) return NextResponse.json({error: "Unauthorized"}, {status: 401});
   if (!mayEdit(session)) return NextResponse.json({error: "Accounting crosswalk edits are restricted to explicitly authorized users."}, {status: 403});
   const body = await request.json().catch(() => null);

@@ -16,7 +16,6 @@ import {
 type LoginLimits = {
   windowStarted: number;
   attempts: number;
-  usernames: Map<string, number>;
   inFlight: number;
 };
 
@@ -27,7 +26,6 @@ const serverState = globalThis as typeof globalThis & {
 const limits = (serverState.cubeDevLoginLimits ??= {
   windowStarted: Date.now(),
   attempts: 0,
-  usernames: new Map<string, number>(),
   inFlight: 0,
 });
 
@@ -83,15 +81,11 @@ export async function devLogin(formData: FormData) {
   if (now - limits.windowStarted >= 15 * 60 * 1000) {
     limits.windowStarted = now;
     limits.attempts = 0;
-    limits.usernames.clear();
   }
 
-  const key = username.trim().toLowerCase();
-  const attempts = limits.usernames.get(key) ?? 0;
 
   if (
     limits.attempts >= 50 ||
-    attempts >= 10 ||
     limits.inFlight >= 2
   ) {
     await auditDeniedSignIn("rate_limited");
@@ -99,10 +93,9 @@ export async function devLogin(formData: FormData) {
   }
 
   limits.attempts += 1;
-  limits.usernames.set(key, attempts + 1);
   limits.inFlight += 1;
 
-  let signedIn: boolean | "no-access" = false;
+  let signedIn: boolean | "no-access" | "locked" = false;
   let failure: "credentials_rejected" | "session_unavailable" = "credentials_rejected";
 
   try {
@@ -112,6 +105,11 @@ export async function devLogin(formData: FormData) {
     console.error("Dev sign-in failed. Check the private auth configuration.");
   } finally {
     limits.inFlight -= 1;
+  }
+
+  if (signedIn === "locked") {
+    await auditDeniedSignIn("account_locked");
+    redirect("/?devLogin=limited");
   }
 
   if (signedIn === "no-access") {
@@ -129,6 +127,5 @@ export async function devLogin(formData: FormData) {
 
 export async function devLogout() {
   await endDevSession();
-  await clearDevNoticeAcknowledgment();
-  redirect("/");
+  redirect("/?devLogin=signed-out");
 }

@@ -42,9 +42,29 @@ const noticeDialog = load("components/notice-dialog.tsx", { "@/lib/notice-and-co
 const secret = "a".repeat(64);
 const user = { username: "notice-test", passwordHash: "fixture-hash", enabled: true };
 
-function fixture(storeOverrides = {}, auditOverride, hasAccess = true) {
+function authStateDb() {
+  const rows = new Map();
+  return { rows, ddb: { send: async ({ input }) => {
+    assert.equal(input.TableName, "p72-CUBE-RBAC");
+    if (input.Key) return { Item: structuredClone(rows.get(input.Key.SK)) };
+    const current = rows.get(input.Item.SK);
+    if (current ? current.revision !== input.ExpressionAttributeValues?.[":revision"] : input.ConditionExpression !== "attribute_not_exists(PK)") {
+      throw Object.assign(new Error("Concurrent state"), { name: "ConditionalCheckFailedException" });
+    }
+    const item = structuredClone(input.Item);
+    for (const key of Object.keys(item)) if (item[key] === undefined) delete item[key];
+    rows.set(item.SK, item);
+    return {};
+  } } };
+}
+function loadStore(db) {
+  return load("dev-only/auth/session-store.ts", {
+    "server-only": {}, "@/lib/dynamo": db, "@/lib/session-policy": sessionPolicy,
+  });
+}
+function fixture(storeOverrides = {}, auditOverride, hasAccess = true, administrator = false) {
   const cookieJar = new Map();
-  const activeSessions = new Set();
+  const store = loadStore(authStateDb());
   const auditEvents = [];
   const audit = { auditDevAuthEvent: auditOverride ?? (async (event) => { auditEvents.push(event); }) };
   let verificationCount = 0;
@@ -52,16 +72,14 @@ function fixture(storeOverrides = {}, auditOverride, hasAccess = true) {
     "server-only": {},
     "@/lib/cube-rbac": {
       findDevLogin: async username => username === user.username ? user : null,
-      resolveCubeAccess: async () => hasAccess ? { staff: true } : null,
+      resolveCubeAccess: async () => hasAccess ? { staff: true, administrator } : null,
     },
     "@/lib/auth-mode": authMode,
     "@/lib/notice-and-consent": notice,
     "./audit": audit,
     "@/lib/session-policy": sessionPolicy,
     "./session-store": {
-      registerDevSession: async (id) => { activeSessions.add(id); },
-      isDevSessionActive: async (id) => activeSessions.has(id),
-      revokeDevSession: async (id) => activeSessions.delete(id),
+      ...store,
       ...storeOverrides,
     },
     "./users.mjs": {
@@ -129,10 +147,12 @@ function devSessionRoute(session) {
   });
 }
 
-function activityRequest(site = "same-origin") {
+async function activityRequest(route, site = "same-origin", previousView) {
+  const status = await route.GET();
+  const view = previousView ?? (status.ok ? (await status.json()).view : "expired");
   return new Request("http://localhost:3001/api/dev/session", {
     method: "POST",
-    headers: { "Sec-Fetch-Site": site, "X-CUBE-Activity": "1" },
+    headers: { "Sec-Fetch-Site": site, "X-CUBE-Session-View": view },
   });
 }
 
@@ -155,6 +175,7 @@ test("the notice overlays a locked login and requires a checkbox before continui
   });
   const render = async (devLogin) => renderToStaticMarkup(await home({ searchParams: Promise.resolve({ devLogin }) }));
   const html = await render();
+  assert.match(await render("signed-out"), /You have successfully signed out./);
   assert.match(html, /<main class="cube-login-page" inert="">/);
   assert.match(html, /role="dialog" aria-modal="true"/);
   assert.match(html, /<h1[^>]*>U\.S\. Government Notice and Consent<\/h1>/);
@@ -209,41 +230,23 @@ test("current acknowledgment and valid credentials create a session, and logout 
   await assert.rejects(actions.devLogin(signInForm()), { message: "/dashboard" });
   assert.equal((await appSession.getAppSession()).user.id, `dev:${user.username}`);
   assert.equal(await session.hasDevNoticeAcknowledgment(), false);
-  await assert.rejects(actions.devLogout(), { message: "/" });
+  await assert.rejects(actions.devLogout(), { message: "/?devLogin=signed-out" });
   assert.equal(await appSession.getAppSession(), null);
 });
 
-test("manual logout revokes saved session cookies across server loads and leaves another login active", async (t) => {
-  const devRoot = await mkdtemp(join(tmpdir(), "cube-dev-session-test-"));
-  const privateDir = join(devRoot, ".dev-auth");
-  const sessionDir = join(privateDir, "sessions");
-  t.after(async () => {
-    for (const name of await readdir(sessionDir).catch(() => [])) await unlink(join(sessionDir, name));
-    for (const dir of [sessionDir, privateDir, devRoot]) {
-      await rmdir(dir).catch((error) => { if (error.code !== "ENOENT") throw error; });
-    }
-  });
-
-  const loadStore = () => load("dev-only/auth/session-store.ts", {
-    "server-only": {},
-    "node:process": { cwd: () => devRoot },
-  });
-  const first = fixture(loadStore());
+test("new login atomically replaces the old session across server loads and old logout cannot revoke the new login", async () => {
+  const db = authStateDb();
+  const first = fixture(loadStore(db));
   await openDevSession(first.session);
-  assert.equal((await devSessionRoute(first.session).POST(activityRequest())).status, 200);
   const signedIn = first.readCookie().value;
-  const activity = first.readCookie(activityCookie).value;
-  const second = fixture(loadStore());
+  const second = fixture(loadStore(db));
   await openDevSession(second.session);
-
-  await assert.rejects(first.actions.devLogout(), { message: "/" });
+  assert.equal(await first.appSession.getAppSession(), null);
+  await assert.rejects(first.actions.devLogout(), { message: "/?devLogin=signed-out" });
   assert.equal(first.readCookie(), undefined);
-  assert.equal(first.readCookie(activityCookie), undefined);
   assert.ok(await second.appSession.getAppSession());
-
-  const restarted = fixture(loadStore());
+  const restarted = fixture(loadStore(db));
   restarted.setCookie(signedIn);
-  restarted.setCookie(activity, activityCookie);
   assert.equal(await restarted.appSession.getAppSession(), null);
   const { proxy } = load("proxy.ts", {
     "@/lib/auth-mode": authMode,
@@ -252,13 +255,14 @@ test("manual logout revokes saved session cookies across server loads and leaves
     "next/server": { NextResponse: Response },
   });
   const url = new URL("http://localhost:3001/billing");
-  const protectedPage = await proxy({ nextUrl: url, url: url.href });
-  assert.equal(new URL(protectedPage.headers.get("location")).searchParams.get("callbackUrl"), "/billing");
+  assert.equal(new URL((await proxy({ nextUrl: url, url: url.href })).headers.get("location")).searchParams.get("callbackUrl"), "/billing");
   assert.equal((await devSessionRoute(restarted.session).GET()).status, 401);
-  assert.equal((await devSessionRoute(restarted.session).POST(activityRequest())).status, 401);
-  await assert.rejects(restarted.actions.devLogout(), { message: "/" });
-  await assert.rejects(second.actions.devLogout(), { message: "/" });
-  assert.deepEqual(await readdir(sessionDir), []);
+  assert.equal(restarted.readCookie(), undefined);
+  const current = second.readCookie().value;
+  await assert.rejects(second.actions.devLogout(), { message: "/?devLogin=signed-out" });
+  restarted.setCookie(current);
+  assert.equal(await restarted.appSession.getAppSession(), null);
+  assert.equal([...db.rows.values()][0].active, undefined);
 });
 
 test("logout only clears cookies after server revocation succeeds", async () => {
@@ -287,7 +291,7 @@ test("Dev cookies end with the browser session and earlier persistent cookies ar
     assert.equal(exp - iat, lifetime);
   }
 
-  await assert.rejects(actions.devLogout(), { message: "/" });
+  await assert.rejects(actions.devLogout(), { message: "/?devLogin=signed-out" });
   setCookie(acknowledgment.value, "cube-dev-notice");
   setCookie(login.value, "cube-dev-session");
   assert.equal(await session.hasDevNoticeAcknowledgment(), false);
@@ -329,13 +333,13 @@ test("read-only session checks do not extend the 15-minute idle window", async (
   t.mock.timers.setTime(now + 14 * 60_000);
   assert.equal((await route.GET()).status, 200);
   assert.ok(await appSession.getAppSession());
-  assert.equal((await route.POST(activityRequest("same-site"))).status, 403);
+  assert.equal((await route.POST(await activityRequest(route, "same-site"))).status, 403);
   assert.equal(readCookie(activityCookie), undefined);
 
   t.mock.timers.setTime(now + remainingMs);
   assert.equal(await appSession.getAppSession(), null);
   assert.equal((await route.GET()).status, 401);
-  assert.equal((await route.POST(activityRequest())).status, 401);
+  assert.equal((await route.POST(await activityRequest(route))).status, 401);
   assert.equal(readCookie(activityCookie), undefined);
 });
 
@@ -350,16 +354,16 @@ test("activity extends idle time without rewriting the sign-in cookie or its abs
 
   for (let minute = 14; now + minute * 60_000 < absoluteExpiry; minute += 14) {
     t.mock.timers.setTime(now + minute * 60_000);
-    const active = await route.POST(activityRequest());
+    const active = await route.POST(await activityRequest(route));
     assert.equal(active.status, 200);
     assert.equal((await active.json()).remainingMs, Math.min(900_000, absoluteExpiry - Date.now()));
   }
 
   assert.equal(readCookie().value, authCookie);
-  assert.equal(decodeJwt(readCookie(activityCookie).value).exp * 1000, absoluteExpiry);
+  assert.equal(readCookie(activityCookie), undefined);
   t.mock.timers.setTime(absoluteExpiry);
   assert.equal(await appSession.getAppSession(), null);
-  assert.equal((await route.POST(activityRequest())).status, 401);
+  assert.equal((await route.POST(await activityRequest(route))).status, 401);
 });
 
 test("an acknowledgment of activity for an earlier login cannot extend a newer login", async (t) => {
@@ -376,7 +380,7 @@ test("an acknowledgment of activity for an earlier login cannot extend a newer l
 
   t.mock.timers.setTime(now + 14 * 60_000);
   setCookie(firstLogin);
-  assert.equal((await route.POST(activityRequest())).status, 200);
+  assert.equal((await route.POST(await activityRequest(route))).status, 401);
   setCookie(secondLogin);
   t.mock.timers.setTime(now + 16 * 60_000);
   assert.equal(await appSession.getAppSession(), null);
@@ -418,7 +422,7 @@ test("protected page and API reject signed cookies with missing or outdated ackn
   }
 });
 
-test("the four Dev auth events are recorded, with duplicate idle checks and logout retries deduplicated", async (t) => {
+test("Dev auth events are recorded, with duplicate idle checks and logout retries deduplicated", async (t) => {
   const now = Math.floor(Date.now() / 1000) * 1000;
   t.mock.timers.enable({ apis: ["Date"], now });
   const auditRoot = await mkdtemp(join(tmpdir(), "cube-dev-audit-test-"));
@@ -464,16 +468,16 @@ test("the four Dev auth events are recorded, with duplicate idle checks and logo
   const rawSessionId = decodeJwt(original).jti;
   const route = devSessionRoute(session);
   t.mock.timers.setTime(now + 14 * 60_000);
-  assert.equal((await route.POST(activityRequest())).status, 200);
+  assert.equal((await route.POST(await activityRequest(route))).status, 200);
   t.mock.timers.setTime(now + 29 * 60_000);
   assert.equal((await route.GET()).status, 401);
   assert.equal((await route.GET()).status, 401);
 
-  await assert.rejects(actions.devLogout(), { message: "/" });
+  await assert.rejects(actions.devLogout(), { message: "/?devLogin=signed-out" });
   setCookie(original);
-  await assert.rejects(actions.devLogout(), { message: "/" });
+  await assert.rejects(actions.devLogout(), { message: "/?devLogin=signed-out" });
   const events = [...records.values()];
-  assert.deepEqual(events.map(({ event }) => event).sort(), ["idle_timeout", "logout", "sign_in", "sign_in_failed"]);
+  assert.deepEqual(events.map(({ event }) => event).sort(), ["idle_timeout", "sign_in", "sign_in_failed"]);
   assert.equal(events.find(({ event }) => event === "idle_timeout").idleDeadline, new Date(now + 29 * 60_000).toISOString());
   assert.equal(events.find(({ event }) => event === "sign_in_failed").reason, "credentials_rejected");
   const stored = JSON.stringify(events);
@@ -488,4 +492,89 @@ test("valid Dev credentials without a CUBE role return to sign-in without issuin
   await assert.rejects(actions.devLogin(signInForm()), { message: "/?devLogin=no-access" });
   assert.equal(readCookie(), undefined);
   assert.deepEqual(auditEvents, [{ event: "sign_in_failed", reason: "no_cube_access" }]);
+});
+
+test("an old tab cannot extend a new login using its previous session view", async () => {
+  const { session, readCookie } = fixture();
+  const route = devSessionRoute(session);
+  await openDevSession(session);
+  const first = await (await route.GET()).json();
+  await openDevSession(session);
+  const second = await (await route.GET()).json();
+  assert.notEqual(first.view, second.view);
+  assert.equal((await route.POST(await activityRequest(route, "same-origin", first.view))).status, 409);
+  assert.equal(readCookie(activityCookie), undefined);
+  assert.equal((await route.POST(await activityRequest(route, "same-origin", second.view))).status, 200);
+});
+
+test("Administrator has a ten-minute server-side inactivity limit", async t => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { session, appSession } = fixture({}, undefined, true, true);
+  const route = devSessionRoute(session);
+  await openDevSession(session);
+  assert.equal((await (await route.GET()).json()).remainingMs, 600_000);
+  t.mock.timers.setTime(now + 9 * 60_000);
+  assert.ok(await appSession.getAppSession());
+  assert.equal((await (await route.POST(await activityRequest(route))).json()).remainingMs, 600_000);
+  t.mock.timers.setTime(now + 19 * 60_000);
+  assert.equal((await route.GET()).status, 401);
+  assert.equal(await appSession.getAppSession(), null);
+});
+
+test("three consecutive failed attempts lock the user across reloads and reset only after the window or valid login", async t => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const db = authStateDb();
+  const initial = fixture(loadStore(db));
+  await initial.session.setDevNoticeAcknowledgment();
+  for (let i = 0; i < 3; i++) assert.equal(await initial.session.startDevSession(user.username, "wrong"), false);
+  const restarted = fixture(loadStore(db));
+  await restarted.session.setDevNoticeAcknowledgment();
+  assert.equal(await restarted.session.startDevSession(user.username, "fixture-password"), "locked");
+  assert.equal(restarted.readVerificationCount(), 0);
+  t.mock.timers.setTime(now + 15 * 60_000);
+  await openDevSession(restarted.session);
+  await restarted.session.setDevNoticeAcknowledgment();
+  assert.equal(await restarted.session.startDevSession(user.username, "wrong"), false);
+  assert.equal(await restarted.session.startDevSession(user.username, "fixture-password"), true);
+  assert.equal([...db.rows.values()][0].failures.length, 0);
+});
+
+test("last login reflects the previous successful login and does not advance after failures", async t => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const db = authStateDb();
+  const first = fixture(loadStore(db));
+  await openDevSession(first.session);
+  assert.equal((await first.session.getDevSession()).devPreviousLogin, null);
+  t.mock.timers.setTime(now + 60_000);
+  const second = fixture(loadStore(db));
+  await second.session.setDevNoticeAcknowledgment();
+  assert.equal(await second.session.startDevSession(user.username, "wrong"), false);
+  await openDevSession(second.session);
+  assert.equal((await second.session.getDevSession()).devPreviousLogin, new Date(now).toISOString());
+  const persisted = JSON.stringify([...db.rows.values()]);
+  assert.equal(persisted.includes(decodeJwt(second.readCookie().value).jti), false);
+});
+
+test("parallel requests cannot reserve two password attempts or create two active sessions", async () => {
+  const db = authStateDb();
+  const store1 = loadStore(db), store2 = loadStore(db);
+  const reserved = await Promise.all([store1.reserveDevLogin(user.username), store2.reserveDevLogin(user.username)]);
+  assert.equal(reserved.filter(Boolean).length, 1);
+  const id = reserved.find(Boolean);
+  const now = Math.floor(Date.now() / 1000);
+  await store1.registerDevSession(user.username, id, "new-session", now + 3600);
+  assert.equal((await store2.checkDevSession(user.username, "new-session", 900)).status, "active");
+  assert.equal(await store2.checkDevSession(user.username, "other-session", 900), null);
+});
+
+test("the authenticated account menu displays the preceding login with timezone", () => {
+  const { default: menu } = load("dev-only/auth/user-menu.tsx", {
+    "./actions": { devLogout: async () => {} },
+    "./idle-session": { default: () => null },
+  });
+  assert.match(renderToStaticMarkup(menu({ name: "Test User", previousLogin: "2026-12-16T16:30:00.000Z" })), /Last sign-in:.*UTC/);
+  assert.match(renderToStaticMarkup(menu({ name: "Test User", previousLogin: null })), /No previous sign-in recorded/);
 });

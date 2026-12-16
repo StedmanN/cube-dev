@@ -668,7 +668,7 @@ export async function PATCH(request: NextRequest) {
     // ========================================================
 
     const session =
-      await getAppSession();
+      await getAppSession("write");
 
     if (
       !session?.user

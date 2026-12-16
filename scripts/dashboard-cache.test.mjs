@@ -23,6 +23,10 @@ function fixture() {
   const cache = new Map();
   const counts = new Map();
   const stateReads = new Map();
+  let now = 0;
+  let pageSize = Infinity;
+  let failedTable = "";
+  let session = null;
   const states = new Map([[182, {
     ActiveDataVersion: "first", ActiveEstimateCount: 1, ActiveRecordCount: 1,
   }]]);
@@ -53,24 +57,31 @@ function fixture() {
   };
   const ddb = { send: async ({ input }) => {
     counts.set(input.TableName, (counts.get(input.TableName) ?? 0) + 1);
+    if (input.TableName === failedTable) throw new Error("Fixture read failed");
     const values = input.ExpressionAttributeValues ?? {};
     let items = tables[input.TableName].filter(item =>
       (values[":fy"] === undefined || item.fy === values[":fy"]) &&
-      (values[":bp"] === undefined || item.billing_period_id === values[":bp"]) &&
-      (values[":version"] === undefined || item.DataVersion === values[":version"]),
+      (values[":bp"] === undefined || item.billing_period_id === values[":bp"]),
     );
+    const offset = input.ExclusiveStartKey?.offset ?? 0;
+    const end = offset + pageSize;
+    const nextKey = end < items.length ? { offset: end } : undefined;
+    items = items.slice(offset, end).filter(item =>
+      values[":version"] === undefined || item.DataVersion === values[":version"]);
     if (input.ProjectionExpression) {
       const keys = input.ProjectionExpression.split(",").map(k =>
         input.ExpressionAttributeNames?.[k.trim()] ?? k.trim());
       items = items.map(item => Object.fromEntries(keys.filter(key => key in item).map(key => [key, item[key]])));
     }
-    return { Items: items };
+    return { Items: items, LastEvaluatedKey: nextKey };
   }};
   const hooks = {
-    "next/cache": { unstable_cache: (fn, keys) => async (...args) => {
+    "next/cache": { unstable_cache: (fn, keys, options) => async (...args) => {
       const key = JSON.stringify([keys, args]);
-      if (!cache.has(key)) cache.set(key, JSON.stringify(await fn(...args)));
-      return JSON.parse(cache.get(key));
+      if (!cache.has(key) || cache.get(key).expires <= now) {
+        cache.set(key, { data: JSON.stringify(await fn(...args)), expires: now + options.revalidate * 1000 });
+      }
+      return JSON.parse(cache.get(key).data);
     }},
     "@/lib/dynamo": { ddb },
     "@/lib/real-property-effective-core": effectiveCore,
@@ -85,16 +96,24 @@ function fixture() {
     "@/components/administration-sidebar-link": {},
     "@/dev-only/auth/user-menu": {},
     "@/lib/auth": {},
-    "@/lib/app-session": {},
     "@/lib/auth-mode": {},
+    "@/lib/app-session": { getAppSession: async () => session },
     "./dashboard-client": {},
     "./dashboard.css": {},
-    "next/navigation": {},
+    "next/navigation": { redirect: path => { throw new Error("Redirect: " + path); } },
     "next/link": {},
   };
   const exports = {};
   new Function("require", "exports", outputText)(id => id in hooks ? hooks[id] : require(id), exports);
-  return { load: month => exports.loadDashboardData("2026", month), counts, stateReads, states, tables };
+  return {
+    load: (month, fy = "2026") => exports.loadDashboardData(fy, month),
+    page: () => exports.default({ searchParams: Promise.resolve({ fy: "2026", month: "September" }) }),
+    counts, stateReads, states, tables,
+    advance: ms => { now += ms; },
+    paginate: size => { pageSize = size; },
+    fail: table => { failedTable = table; },
+    setSession: value => { session = value; },
+  };
 }
 
 test("dashboard caches compact totals, ignores historical generations, and keeps month-specific metrics", async () => {
@@ -144,4 +163,39 @@ test("new active versions bypass old caches; incomplete GSI results are retried"
   const reads = [...f.counts];
   assert.deepEqual(await f.load("September"), complete);
   assert.deepEqual([...f.counts], reads);
+});
+
+test("dashboard follows empty filtered pages and never caches a failed read", async () => {
+  const f = fixture();
+  f.paginate(1);
+  // A historical row occupies the first evaluated page and is filtered out.
+  f.tables["p72-CUBE-ESTIMATES"].reverse();
+  f.fail("p72-CUBE-ESTIMATES");
+  await assert.rejects(f.load("September"), /Fixture read failed/);
+  f.fail("");
+  const data = await f.load("September");
+  assert.equal(data.realProperty.estimates, 1);
+  assert.equal(data.kpis.estimatedConsumption, 3);
+  assert.equal(data.attention.missingIntensityMappings, 0);
+});
+
+test("mutable caches revalidate and fiscal years use separate totals", async () => {
+  const f = fixture();
+  const first = await f.load("February");
+  f.tables["p72-CUBE-METER-READINGS"][2].consumption = 200;
+  assert.deepEqual(await f.load("February"), first);
+  const otherFY = await f.load("February", "2027");
+  assert.equal(otherFY.kpis.meteredConsumption, 0);
+  f.advance(30_001);
+  assert.equal((await f.load("February")).kpis.meteredConsumption, 200 * 0.001031);
+});
+
+test("a warm Dashboard cache still requires an authorized page session", async () => {
+  const f = fixture();
+  await f.load("September");
+  const reads = [...f.counts];
+  const stateReads = [...f.stateReads];
+  await assert.rejects(f.page(), /Redirect: \//);
+  assert.deepEqual([...f.counts], reads);
+  assert.deepEqual([...f.stateReads], stateReads);
 });

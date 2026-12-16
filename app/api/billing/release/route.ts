@@ -18,7 +18,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const session = isLocalAuth ? await getAppSession() : null;
+  const session = isLocalAuth ? await getAppSession("write") : null;
   if (!session?.user) return invalid("Staff access is required.", 403);
   const { body, response } = await readJsonMutation(request);
   if (response) return response;

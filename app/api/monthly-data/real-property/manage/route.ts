@@ -125,7 +125,7 @@ function badRequest(error: string, details?: string[]) {
 }
 
 export async function POST(request: Request) {
-  const session = await getAppSession();
+  const session = await getAppSession("write");
   if (!session?.user) {
     return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }

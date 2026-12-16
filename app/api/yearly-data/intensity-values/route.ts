@@ -219,7 +219,7 @@ export async function POST(request: Request) {
         // AUTHENTICATION
         // ========================================================
         const session =
-          await getAppSession();
+          await getAppSession("write");
         if (!session?.user) {
           return Response.json(
             {
@@ -308,7 +308,7 @@ export async function PUT(request: Request) {
         // AUTHENTICATION
         // ========================================================
         const session =
-          await getAppSession();
+          await getAppSession("write");
         if (!session?.user) {
           return Response.json(
             {
@@ -441,7 +441,7 @@ export async function DELETE(request: Request) {
         // AUTHENTICATION
         // ========================================================
         const session =
-          await getAppSession();
+          await getAppSession("write");
         if (!session?.user) {
           return Response.json(
             {

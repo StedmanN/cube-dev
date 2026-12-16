@@ -1,14 +1,14 @@
 # Dev-only authentication
 
 This folder contains development login code. Do not copy it to the production app.
-Private session files live separately in `.dev-auth/`, which is ignored
+Private signing and audit-retry files live separately in `.dev-auth/`, which is ignored
 by Git and must also be excluded from production transfers and deployment bundles.
 
 ## Files
 
 - `auth/users.mjs`: hashes and verifies Dev passwords.
 - `auth/session.ts`: creates and verifies signed login cookies and revokes sessions on logout.
-- `auth/session-store.ts`: keeps active session markers in `.dev-auth/sessions/` and removes them at logout or after absolute expiry.
+- `auth/session-store.ts`: keeps authentication state in the `DEV_AUTH` partition of the existing local RBAC table. Conditional writes enforce one active login per account, durable failed-login limits, inactivity, and the preceding successful sign-in. Old filesystem session markers are no longer accepted.
 - `auth/audit.ts`: writes Dev sign-in outcomes, observed idle timeouts, and manual logouts to `p72-CUBE-AUDIT`.
 - `auth/actions.ts`: login/logout Server Actions and sign-in attempt limits.
 - `scripts/hash-password.mjs`: interactive password hash generator.
@@ -33,7 +33,7 @@ The notice dialog in components/notice-dialog.tsx uses the banner and version
 from lib/notice-and-consent.ts. Its caller supplies the server actions that
 enforce acknowledgment, so the CAC entry flow can use the same dialog with its
 own actions. lib/session-policy.ts defines the current notice lifetime,
-nonprivileged idle timeout, and absolute session limit.
+10-minute Administrator idle timeout, 15-minute nonprivileged idle timeout, eight-hour absolute session limit, and three-failure/15-minute lockout. One active Dev session is permitted per account; a new successful sign-in replaces the previous session. Existing sessions must sign in again after the session-store migration. Previous sign-in history is populated from new successful sign-ins; older audit rows are not backfilled.
 
 
 ## Production boundary

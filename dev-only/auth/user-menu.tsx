@@ -2,7 +2,7 @@ import { ChevronDown } from "lucide-react";
 import { devLogout } from "./actions";
 import DevIdleSession from "./idle-session";
 
-export default function DevUserMenu({ name }: { name: string }) {
+export default function DevUserMenu({ name, previousLogin }: { name: string; previousLogin?: string | null }) {
   const initials = name
     .trim()
     .split(/\s+/)
@@ -21,7 +21,12 @@ export default function DevUserMenu({ name }: { name: string }) {
         }}
       >
         <div className="ce-avatar">{initials}</div>
-        <span className="ce-user-name">{name}</span>
+        <span className="ce-user-name" style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+          <span>{name}</span>
+          <small style={{ fontSize: "11px", fontWeight: 400, whiteSpace: "nowrap" }}>
+            {previousLogin ? "Last sign-in: " + new Date(previousLogin).toLocaleString("en-US", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" }) + " UTC" : "No previous sign-in recorded"}
+          </small>
+        </span>
         <ChevronDown size={17} />
       </summary>
       <DevIdleSession />

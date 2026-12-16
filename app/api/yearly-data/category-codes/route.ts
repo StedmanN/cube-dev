@@ -327,7 +327,7 @@ export async function POST(
     // AUTHENTICATION
     // ========================================================
     const session =
-      await getAppSession();
+      await getAppSession("write");
     if (
       !session?.user
     ) {
@@ -460,7 +460,7 @@ export async function PUT(
     // AUTHENTICATION
     // ========================================================
     const session =
-      await getAppSession();
+      await getAppSession("write");
     if (
       !session?.user
     ) {
@@ -630,7 +630,7 @@ export async function DELETE(
     // or deleting anything from DynamoDB.
     // ========================================================
     const session =
-      await getAppSession();
+      await getAppSession("write");
     if (
       !session?.user
     ) {

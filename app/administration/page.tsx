@@ -30,7 +30,7 @@ export default async function AdministrationPage() {
         </div>
         <span className="ce-power-apps">Centralized Utility and Billing Environment</span>
       </div>
-      <div className="ce-topbar-right"><DevUserMenu name={session.user.name ?? "Administrator"} /></div>
+      <div className="ce-topbar-right"><DevUserMenu name={session.user.name ?? "Administrator"} previousLogin={session.devPreviousLogin} /></div>
     </header>
     <div className="ce-body">
       <aside className="ce-sidebar">

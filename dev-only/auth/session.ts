@@ -11,12 +11,13 @@ import { findDevLogin, resolveCubeAccess } from "@/lib/cube-rbac";
 import { isLocalAuth } from "@/lib/auth-mode";
 import {
   ABSOLUTE_SESSION_SECONDS,
+  ADMINISTRATOR_IDLE_SECONDS,
   NONPRIVILEGED_IDLE_SECONDS,
   NOTICE_ACKNOWLEDGMENT_SECONDS,
 } from "@/lib/session-policy";
 import { auditDevAuthEvent } from "./audit";
 import { NOTICE_VERSION } from "@/lib/notice-and-consent";
-import { isDevSessionActive, registerDevSession, revokeDevSession } from "./session-store";
+import { checkDevSession, finishDevLogin, registerDevSession, reserveDevLogin, revokeDevSession } from "./session-store";
 import { verifyDevCredentials } from "./users.mjs";
 
 // Use new names so existing persistent cookies cannot carry over into this flow.
@@ -26,7 +27,6 @@ const ACTIVITY_COOKIE_NAME = "cube-dev-browser-activity";
 const ISSUER = "cube-dev";
 const AUDIENCE = "cube-dev";
 const NOTICE_AUDIENCE = "cube-dev-notice";
-const ACTIVITY_AUDIENCE = "cube-dev-activity";
 
 async function signingKey() {
   const secret = (
@@ -43,12 +43,13 @@ async function signingKey() {
   return Buffer.from(secret, "hex");
 }
 
-async function verifySessionToken(token: string, key: Buffer) {
+async function verifySessionToken(token: string, key: Buffer, cleanup = false) {
   const { payload } = await jwtVerify(token, key, {
     algorithms: ["HS256"],
     issuer: ISSUER,
     audience: AUDIENCE,
     requiredClaims: ["sub", "exp", "iat", "jti", "passwordVersion", "noticeVersion"],
+    ...(cleanup ? { clockTolerance: ABSOLUTE_SESSION_SECONDS } : {}),
   });
   return payload;
 }
@@ -112,15 +113,20 @@ export async function clearDevNoticeAcknowledgment() {
 export async function startDevSession(
   username: string,
   password: string,
-): Promise<boolean | "no-access"> {
+): Promise<boolean | "no-access" | "locked"> {
   if (!isLocalAuth) throw new Error("Dev login is disabled.");
   if (!(await hasDevNoticeAcknowledgment())) return false;
 
+  const attempt = await reserveDevLogin(username);
+  if (!attempt) return "locked";
   const user = await findDevLogin(username);
   const verified = await verifyDevCredentials(username, password, user);
-
-  if (!user?.passwordHash || !verified) return false;
+  if (!user?.passwordHash || !verified) {
+    await finishDevLogin(username, attempt, false);
+    return false;
+  }
   if (!(await resolveCubeAccess("dev:" + user.username))) {
+    await finishDevLogin(username, attempt, true);
     await endDevSession();
     return "no-access";
   }
@@ -141,14 +147,15 @@ export async function startDevSession(
     .setExpirationTime(absoluteExpiry)
     .sign(await signingKey());
 
-  await registerDevSession(sessionId, absoluteExpiry);
+  await registerDevSession(user.username, attempt, sessionId, absoluteExpiry);
   try {
     await auditDevAuthEvent({ event: "sign_in", actor: user.username, sessionId });
   } catch (error) {
-    await revokeDevSession(sessionId, absoluteExpiry);
+    await revokeDevSession(user.username, sessionId, true);
     throw error;
   }
   (await cookies()).set(COOKIE_NAME, token, await cookieOptions());
+  (await cookies()).set(ACTIVITY_COOKIE_NAME, "", { ...(await cookieOptions()), maxAge: 0 });
   await clearDevNoticeAcknowledgment();
 
   return true;
@@ -163,46 +170,28 @@ async function readDevSession() {
 
   try {
     const key = await signingKey();
-    const payload = await verifySessionToken(token, key);
-
+    // Tolerance allows revoking/auditing expired IDs; the server deadline
+    // below is authoritative and expired tokens never authenticate.
+    const payload = await verifySessionToken(token, key, true);
     if (payload.noticeVersion !== NOTICE_VERSION) return null;
-
-    let idleDeadline = payload.iat! + NONPRIVILEGED_IDLE_SECONDS;
-    const activity = jar.get(ACTIVITY_COOKIE_NAME)?.value;
-    if (activity) {
-      // A late response from another login can only affect that login's session ID.
-      const verified = await jwtVerify(activity, key, {
-        algorithms: ["HS256"],
-        issuer: ISSUER,
-        audience: ACTIVITY_AUDIENCE,
-        subject: payload.jti!,
-        requiredClaims: ["exp"],
-        // Read expired signed activity deadlines for auditing. Access is checked against the real clock below.
-        clockTolerance: ABSOLUTE_SESSION_SECONDS,
-      }).catch(() => null);
-      if (verified) idleDeadline = Math.max(idleDeadline, verified.payload.exp!);
-    }
-
-    const expiresAt = Math.min(payload.exp!, idleDeadline) * 1000;
     const user = await findDevLogin(payload.sub!);
-
-    if (
-      !user?.enabled || !user.passwordHash ||
-      payload.passwordVersion !== passwordVersion(user.passwordHash, user.sessionVersion) ||
-      !(await isDevSessionActive(payload.jti!, payload.exp!))
-    ) {
+    const access = user && await resolveCubeAccess("dev:" + user.username);
+    if (!user?.enabled || !user.passwordHash || !access ||
+        payload.passwordVersion !== passwordVersion(user.passwordHash, user.sessionVersion)) {
+      await revokeDevSession(payload.sub!, payload.jti!);
       return null;
     }
-
-    if (Date.now() >= expiresAt) {
-      if (idleDeadline < payload.exp!) {
-        await auditDevAuthEvent({ event: "idle_timeout", actor: user.username, sessionId: payload.jti!, deadline: expiresAt })
-          .catch(() => console.error("CUBE Dev could not persist the idle-timeout audit event."));
-      }
+    const idleSeconds = access.administrator ? ADMINISTRATOR_IDLE_SECONDS : NONPRIVILEGED_IDLE_SECONDS;
+    const status = await checkDevSession(user.username, payload.jti!, idleSeconds);
+    if (!status) return null;
+    if (status.status !== "active") {
+      await auditDevAuthEvent({ event: status.status, actor: user.username, sessionId: payload.jti!, deadline: status.expiresAt * 1000 })
+        .catch(() => console.error("CUBE Dev could not persist the session-timeout audit event."));
       return null;
     }
+    if (Date.now() >= payload.exp! * 1000) return null;
+    return { user, expiresAt: status.expiresAt * 1000, sessionId: payload.jti!, idleSeconds, previousLogin: status.previousLogin };
 
-    return { user, expiresAt, sessionId: payload.jti!, absoluteExpiry: payload.exp! };
   } catch {
     return null;
   }
@@ -215,6 +204,7 @@ export async function getDevSession(): Promise<Session | null> {
   const { user, expiresAt } = session;
   return {
     expires: new Date(expiresAt).toISOString(),
+    devPreviousLogin: session.previousLogin === undefined ? null : new Date(session.previousLogin * 1000).toISOString(),
     user: {
       id: `dev:${user.username.trim()}`,
       name: user.name || user.username,
@@ -226,22 +216,37 @@ export async function getDevSession(): Promise<Session | null> {
   };
 }
 
-export async function recordDevSessionActivity(): Promise<number | null> {
+function sessionView(sessionId: string) {
+  return createHash("sha256").update("activity:" + sessionId).digest("hex");
+}
+
+export async function getDevSessionStatus() {
+  const session = await readDevSession();
+  return session ? { expiresAt: session.expiresAt, view: sessionView(session.sessionId) } : null;
+}
+
+export async function recordDevSessionActivity(expectedView: string) {
   const session = await readDevSession();
   if (!session || Date.now() >= session.expiresAt) return null;
+  const view = sessionView(session.sessionId);
+  if (expectedView !== view) return "changed" as const;
 
-  const expires = Math.min(session.absoluteExpiry, Math.floor(Date.now() / 1000) + NONPRIVILEGED_IDLE_SECONDS);
-  const token = await new SignJWT({})
-    .setProtectedHeader({ alg: "HS256" })
-    .setIssuer(ISSUER)
-    .setAudience(ACTIVITY_AUDIENCE)
-    .setSubject(session.sessionId)
-    .setExpirationTime(expires)
-    .sign(await signingKey());
+  const status = await checkDevSession(session.user.username, session.sessionId, session.idleSeconds, true);
+  if (!status) return null;
+  if (status.status !== "active") {
+    await auditDevAuthEvent({ event: status.status, actor: session.user.username, sessionId: session.sessionId, deadline: status.expiresAt * 1000 })
+      .catch(() => console.error("CUBE Dev could not persist the session-timeout audit event."));
+    return null;
+  }
+  return { expiresAt: status.expiresAt * 1000, view };
+}
 
-  // Activity never writes the sign-in cookie, including a response racing logout.
-  (await cookies()).set(ACTIVITY_COOKIE_NAME, token, await cookieOptions());
-  return expires * 1000;
+export async function clearDevSessionCookies() {
+  const jar = await cookies();
+  const expired = { ...(await cookieOptions()), maxAge: 0 };
+  jar.set(COOKIE_NAME, "", expired);
+  jar.set(ACTIVITY_COOKIE_NAME, "", expired);
+  jar.set(NOTICE_COOKIE_NAME, "", expired);
 }
 
 export async function endDevSession() {
@@ -252,14 +257,12 @@ export async function endDevSession() {
   if (token) {
     const key = await signingKey();
     // Logout can revoke a valid sign-in token after the idle timeout has elapsed.
-    const payload = await verifySessionToken(token, key).catch(() => null);
-    if (payload && await revokeDevSession(payload.jti!, payload.exp!)) {
+    const payload = await verifySessionToken(token, key, true).catch(() => null);
+    if (payload && await revokeDevSession(payload.sub!, payload.jti!)) {
       await auditDevAuthEvent({ event: "logout", actor: payload.sub!, sessionId: payload.jti! })
         .catch(() => console.error("CUBE Dev could not persist the logout audit event."));
     }
   }
 
-  const expired = { ...(await cookieOptions()), maxAge: 0 };
-  jar.set(COOKIE_NAME, "", expired);
-  jar.set(ACTIVITY_COOKIE_NAME, "", expired);
+  await clearDevSessionCookies();
 }

@@ -2580,7 +2580,7 @@ export default async function MonthlyDataPage({
           ================================================= */}
 
           {isLocalAuth ? (
-            <DevUserMenu name={displayName} />
+            <DevUserMenu name={displayName} previousLogin={session.devPreviousLogin} />
           ) : (
             <div className="ce-user">
 

@@ -30,6 +30,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },
+      { source: "/", headers: [{ key: "Cache-Control", value: "private, no-store" }] },
       {
         source: "/:area(api|administration|access-pending|my-bills|backgrounddata|billing|dashboard|data-validation|monthly-data|yearly-data)/:path*",
         headers: [{ key: "Cache-Control", value: "private, no-store" }],

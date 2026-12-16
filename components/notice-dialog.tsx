@@ -47,6 +47,9 @@ export default function NoticeDialog({ status, acceptAction, declineAction }: No
           {status === "notice-declined" && (
             <p role="status">You declined the notice. You are signed out.</p>
           )}
+          {status === "signed-out" && (
+            <p role="status">You have successfully signed out.</p>
+          )}
           {status === "session-expired" && (
             <p role="status">Your session has ended. Sign in again to continue.</p>
           )}

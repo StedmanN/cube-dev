@@ -3,7 +3,7 @@
 import { Activity, ChevronDown, ChevronRight, Search, UserPlus, UserRound, Users, X } from "lucide-react";
 import SecurityAudit, { type AuditEvent } from "./security-audit";
 import { useCallback, useEffect, useState } from "react";
-import { ADMINISTRATOR, CUSTOMER, POWER_USER, CUSTOMER_PERMISSIONS, type AccessAssignment, type CustomerPermission, type CustomerRole } from "@/lib/cube-permissions";
+import { ADMINISTRATOR, CUSTOMER, POWER_USER, READ_ONLY, CUSTOMER_PERMISSIONS, type AccessAssignment, type CustomerPermission, type CustomerRole } from "@/lib/cube-permissions";
 
 type User = {
   id: string;
@@ -20,7 +20,7 @@ const empty: Data = { users: [], customers: [], roles: [] };
 const control = "admin-control";
 const button = "admin-primary";
 const label = (id: string, roles: CustomerRole[]) =>
-  id === ADMINISTRATOR ? "Administrator" : id === POWER_USER ? "Power User" : id === CUSTOMER ? "Customer" : roles.find(role => role.id === id)?.name ?? "No role assigned";
+  id === ADMINISTRATOR ? "Administrator" : id === POWER_USER ? "Power User" : id === READ_ONLY ? "Read Only" : id === CUSTOMER ? "Customer" : roles.find(role => role.id === id)?.name ?? "No role assigned";
 
 function CustomerAccountPicker({ customers, selectedIds, onChange }: {
   customers: Data["customers"];
@@ -154,7 +154,7 @@ export default function AdministrationClient() {
   const visibleUsers = data.users.filter(user => [user.name, user.email, user.username].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   const tabIcons = [Users, Activity];
   const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase();
-  const status = (user: User) => !user.hasPassword ? "Password required" : user.assignment?.enabled ? "Active" : user.assignment?.roleId ? "Disabled" : "No role assigned";
+  const status = (user: User) => !user.hasPassword ? "Password required" : user.assignment?.enabled ? "Enabled" : user.assignment?.roleId ? "Disabled" : "No role assigned";
 
   return <>
     <nav aria-label="Administration sections" className="admin-tabs">
@@ -184,7 +184,7 @@ export default function AdministrationClient() {
           {visibleUsers.map(user => <button key={user.id} type="button" disabled={busy} aria-pressed={user.id === userId} onClick={() => openEditor(user)} className="admin-user-row">
             <span className="admin-avatar" aria-hidden="true">{initials(user.name)}</span>
             <span className="admin-person"><strong>{user.name}</strong><span>{user.name !== (user.email || user.username) && <>{user.email || user.username} · </>}{label(user.assignment?.roleId ?? "", data.roles)}</span></span>
-            <span className={status(user) === "Active" ? "admin-badge admin-badge-active" : "admin-badge"}>{status(user)}</span>
+            <span className={status(user) === "Enabled" ? "admin-badge admin-badge-active" : "admin-badge"}>{status(user)}</span>
             <ChevronRight size={17} aria-hidden="true" className="admin-row-arrow" />
           </button>)}
         </div>
@@ -232,11 +232,12 @@ export default function AdministrationClient() {
                 if (role === CUSTOMER && !permissions.length) setPermissions(["bill.view"]);
               }}>
                 <option value="">No role</option><option value={ADMINISTRATOR}>Administrator</option>
-                <option value={POWER_USER}>Power User</option><option value={CUSTOMER}>Customer</option>
+                <option value={POWER_USER}>Power User</option><option value={READ_ONLY}>Read Only</option><option value={CUSTOMER}>Customer</option>
               </select>
             </label>
             {roleId === ADMINISTRATOR && <p className="admin-note">Full access, including user management and Security Audit.</p>}
             {roleId === POWER_USER && <p className="admin-note">Day-to-day work, including saving and replacing bills, finalizing 3556, and releasing bills.</p>}
+            {roleId === READ_ONLY && <p className="admin-note">View staff pages and reports without changing data or accessing Administration.</p>}
             {roleId === CUSTOMER && <>
               <fieldset className="admin-field">
                 <legend>Customer accounts</legend>

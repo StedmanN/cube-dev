@@ -114,7 +114,7 @@ export default async function DataValidationPage() {
 
           {/* USER DISPLAY */}
           {isLocalAuth ? (
-            <DevUserMenu name={displayName} />
+            <DevUserMenu name={displayName} previousLogin={session.devPreviousLogin} />
           ) : (
             <div className="ce-user">
               <div className="ce-avatar">{userInitials}</div>

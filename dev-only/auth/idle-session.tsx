@@ -2,84 +2,83 @@
 
 import { useEffect } from "react";
 
-const ACTIVITY_INTERVAL_MS = 5_000;
-const STATUS_RETRY_MS = 10_000;
+const INTERVAL_MS = 5_000;
+const PASSIVE_CHECK_MS = 60_000;
+const RETRY_MS = 10_000;
 
 export default function DevIdleSession() {
+
   useEffect(() => {
     const controller = new AbortController();
-    let statusTimer: number | undefined;
-    let activityTimer: number | undefined;
+    let timer: number | undefined;
     let nextActivityAt = 0;
+    let inFlight = false;
+    let view: string | undefined;
 
-    function scheduleStatus(delay: number) {
-      window.clearTimeout(statusTimer);
-      statusTimer = window.setTimeout(() => void requestStatus("GET"), delay);
+    function schedule(delay: number) {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void check(false), delay);
     }
 
-    async function requestStatus(method: "GET" | "POST") {
+    async function check(activity: boolean) {
+      if (inFlight || controller.signal.aborted || (activity && !view)) return;
+      inFlight = true;
+      const started = performance.now();
       try {
         const response = await fetch("/api/dev/session", {
-          method,
-          headers: method === "POST" ? { "X-CUBE-Activity": "1" } : undefined,
+          method: activity ? "POST" : "GET",
+          headers: activity ? { "X-CUBE-Session-View": view! } : undefined,
           cache: "no-store",
           signal: controller.signal,
         });
-        if (controller.signal.aborted) return;
-        if (response.status === 401) {
+        if (response.status === 401 || response.status === 409) {
           controller.abort();
-          window.clearTimeout(statusTimer);
-          window.clearTimeout(activityTimer);
+          window.clearTimeout(timer);
           window.location.replace("/?devLogin=session-expired");
           return;
         }
-        if (!response.ok) throw new Error("Session status unavailable");
-        const { remainingMs } = await response.json();
+        if (!response.ok) throw new Error("Session status unavailable.");
+        const status = await response.json();
         if (controller.signal.aborted) return;
-        if (typeof remainingMs !== "number" || !Number.isFinite(remainingMs) || remainingMs <= 0) {
-          throw new Error("Invalid session deadline");
+        if (typeof status.view !== "string" || !Number.isFinite(status.remainingMs)) throw new Error("Invalid session status.");
+        if (view && view !== status.view) {
+          controller.abort();
+          window.clearTimeout(timer);
+          window.location.replace("/?devLogin=session-expired");
+          return;
         }
-        scheduleStatus(remainingMs);
+        view = status.view;
+        schedule(Math.min(PASSIVE_CHECK_MS, Math.max(0, status.remainingMs - (performance.now() - started))));
       } catch {
-        if (!controller.signal.aborted) scheduleStatus(STATUS_RETRY_MS);
+        if (!controller.signal.aborted) schedule(RETRY_MS);
+      } finally {
+        inFlight = false;
       }
-    }
-
-    function recordActivity() {
-      activityTimer = undefined;
-      if (document.visibilityState !== "visible" || controller.signal.aborted) return;
-      nextActivityAt = performance.now() + ACTIVITY_INTERVAL_MS;
-      void requestStatus("POST");
     }
 
     function onActivity(event: Event) {
-      if (!event.isTrusted || (event instanceof KeyboardEvent && event.repeat)) return;
-      if (document.visibilityState !== "visible" || controller.signal.aborted || activityTimer !== undefined) return;
-
-      const delay = nextActivityAt - performance.now();
-      if (delay <= 0) recordActivity();
-      else activityTimer = window.setTimeout(recordActivity, delay);
+      if (!event.isTrusted || (event instanceof KeyboardEvent && event.repeat) ||
+          document.visibilityState !== "visible" || !view || inFlight || performance.now() < nextActivityAt) return;
+      nextActivityAt = performance.now() + INTERVAL_MS;
+      void check(true);
     }
 
-    function checkVisibleSession() {
-      if (document.visibilityState === "visible" && !controller.signal.aborted) {
-        void requestStatus("GET");
-      }
+    function verifyVisibleSession() {
+      if (document.visibilityState === "visible") void check(false);
     }
 
     const events = ["pointerdown", "keydown", "wheel", "input"];
     for (const event of events) document.addEventListener(event, onActivity, { passive: true, capture: true });
-    document.addEventListener("visibilitychange", checkVisibleSession);
-    window.addEventListener("pageshow", checkVisibleSession);
-    void requestStatus("GET");
+    document.addEventListener("visibilitychange", verifyVisibleSession);
+    window.addEventListener("pageshow", verifyVisibleSession);
+    void check(false);
 
     return () => {
       controller.abort();
-      window.clearTimeout(statusTimer);
-      window.clearTimeout(activityTimer);
+      window.clearTimeout(timer);
       for (const event of events) document.removeEventListener(event, onActivity, true);
-      document.removeEventListener("visibilitychange", checkVisibleSession);
-      window.removeEventListener("pageshow", checkVisibleSession);
+      document.removeEventListener("visibilitychange", verifyVisibleSession);
+      window.removeEventListener("pageshow", verifyVisibleSession);
     };
   }, []);
 

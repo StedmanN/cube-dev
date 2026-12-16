@@ -1,56 +1,124 @@
 import "server-only";
 
-import { createHash } from "node:crypto";
-import { access, mkdir, readdir, unlink, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
-import { cwd } from "node:process";
+import { createHash, randomUUID } from "node:crypto";
+import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { ddb } from "@/lib/dynamo";
+import { DEV_LOGIN_FAILURE_LIMIT, DEV_LOGIN_WINDOW_SECONDS } from "@/lib/session-policy";
 
-const sessionDirectory = resolve(cwd(), ".dev-auth", "sessions");
-const sessionFilePattern = /^(\d+)-[0-9a-f]{64}\.session$/;
+// Separate Dev-only partition in the existing LOCAL RBAC table. Conditional
+// writes serialize competing browser/process requests without trusting cookies
+// for inactivity, lockouts, or concurrent-session limits.
+const TABLE = "p72-CUBE-RBAC";
+type ActiveSession = {
+  ref: string;
+  expiresAt: number;
+  lastActivityAt: number;
+  previousLogin?: number;
+};
+type State = {
+  revision: number;
+  failures: number[];
+  lockedUntil?: number;
+  attempt?: { id: string; until: number };
+  lastLogin?: number;
+  active?: ActiveSession;
+};
+const seconds = () => Math.floor(Date.now() / 1000);
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+const key = (username: string) => ({ PK: "DEV_AUTH", SK: digest(username.trim().toLowerCase()) });
 
-function sessionFile(sessionId: string, expiresAt: number) {
-  const digest = createHash("sha256").update(sessionId).digest("hex");
-  return resolve(sessionDirectory, `${expiresAt}-${digest}.session`);
+async function read(username: string): Promise<State | undefined> {
+  const { Item } = await ddb.send(new GetCommand({ TableName: TABLE, Key: key(username), ConsistentRead: true }));
+  return Item as State | undefined;
 }
 
-function isMissing(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
-}
-
-async function removeSessionFile(path: string) {
-  try {
-    await unlink(path);
-    return true;
-  } catch (error) {
-    if (!isMissing(error)) throw error;
-    return false;
-  }
-}
-
-export async function registerDevSession(sessionId: string, expiresAt: number) {
-  await mkdir(sessionDirectory, { recursive: true, mode: 0o700 });
-  const now = Math.floor(Date.now() / 1000);
-
-  for (const name of await readdir(sessionDirectory)) {
-    const match = sessionFilePattern.exec(name);
-    if (match && Number(match[1]) <= now) {
-      await removeSessionFile(resolve(sessionDirectory, name));
+async function change<T>(username: string, fn: (state: State, now: number) => { result: T; next?: State }): Promise<T> {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const previous = await read(username);
+    const state = previous ?? { revision: 0, failures: [] };
+    const { result, next } = fn(state, seconds());
+    if (!next) return result;
+    try {
+      await ddb.send(new PutCommand({
+        TableName: TABLE, Item: { ...next, ...key(username), revision: state.revision + 1 },
+        ConditionExpression: previous ? "revision = :revision" : "attribute_not_exists(PK)",
+        ...(previous ? { ExpressionAttributeValues: { ":revision": state.revision } } : {}),
+      }));
+      return result;
+    } catch (error) {
+      if (!(error instanceof Error) || error.name !== "ConditionalCheckFailedException") throw error;
     }
   }
-
-  await writeFile(sessionFile(sessionId, expiresAt), "", { flag: "wx", mode: 0o600 });
+  throw new Error("Concurrent authentication state changed; please retry.");
 }
 
-export async function isDevSessionActive(sessionId: string, expiresAt: number) {
-  try {
-    await access(sessionFile(sessionId, expiresAt));
-    return true;
-  } catch (error) {
-    if (isMissing(error)) return false;
-    throw error;
-  }
+// Reserve an attempt before the expensive password check. A crash is counted
+// conservatively as a failed attempt, and another request cannot bypass it.
+export async function reserveDevLogin(username: string): Promise<string | null> {
+  return change(username, (state, now) => {
+    if ((state.lockedUntil ?? 0) > now || (state.attempt?.until ?? 0) > now) return { result: null };
+    const failures = state.failures.filter(time => time > now - DEV_LOGIN_WINDOW_SECONDS);
+    const id = randomUUID();
+    failures.push(now);
+    return { result: id, next: {
+      ...state, failures, attempt: { id, until: now + 120 },
+      lockedUntil: failures.length >= DEV_LOGIN_FAILURE_LIMIT ? now + DEV_LOGIN_WINDOW_SECONDS : undefined,
+    } };
+  });
 }
 
-export function revokeDevSession(sessionId: string, expiresAt: number) {
-  return removeSessionFile(sessionFile(sessionId, expiresAt));
+export async function finishDevLogin(username: string, attemptId: string, valid: boolean) {
+  return change(username, (state, now) => {
+    if (state.attempt?.id !== attemptId || state.attempt.until <= now) return { result: false };
+    return { result: true, next: {
+      ...state, attempt: undefined,
+      failures: valid ? [] : state.failures,
+      lockedUntil: valid ? undefined : state.lockedUntil,
+    } };
+  });
+}
+
+// One active session per account. A successful login atomically replaces the
+// older ID, while a late logout can revoke only the ID it originally received.
+export async function registerDevSession(username: string, attemptId: string, sessionId: string, expiresAt: number) {
+  return change(username, (state, now) => {
+    if (state.attempt?.id !== attemptId || state.attempt.until <= now) throw new Error("Sign-in attempt expired.");
+    const previousLogin = state.lastLogin;
+    return { result: previousLogin, next: {
+      ...state, failures: [], lockedUntil: undefined, attempt: undefined, lastLogin: now,
+      active: { ref: digest(sessionId), expiresAt, lastActivityAt: now, previousLogin },
+    } };
+  });
+}
+
+export async function checkDevSession(username: string, sessionId: string, idleSeconds: number, touch = false) {
+  type Result = { status: "active"; expiresAt: number; previousLogin?: number }
+    | { status: "idle_timeout" | "absolute_timeout"; expiresAt: number } | null;
+  return change<Result>(username, (state, now) => {
+    const active = state.active;
+    if (!active || active.ref !== digest(sessionId)) return { result: null };
+    const idleDeadline = active.lastActivityAt + idleSeconds;
+    const expiresAt = Math.min(active.expiresAt, idleDeadline);
+    if (now >= expiresAt) return {
+      result: { status: active.expiresAt <= idleDeadline ? "absolute_timeout" : "idle_timeout", expiresAt },
+      next: { ...state, active: undefined },
+    };
+    if (!touch || now - active.lastActivityAt < 5) return {
+      result: { status: "active", expiresAt, previousLogin: active.previousLogin },
+    };
+    return {
+      result: { status: "active", expiresAt: Math.min(active.expiresAt, now + idleSeconds), previousLogin: active.previousLogin },
+      next: { ...state, active: { ...active, lastActivityAt: now } },
+    };
+  });
+}
+
+export async function revokeDevSession(username: string, sessionId: string, rollbackLogin = false) {
+  return change(username, state => {
+    if (state.active?.ref !== digest(sessionId)) return { result: false };
+    return { result: true, next: {
+      ...state, active: undefined,
+      lastLogin: rollbackLogin ? state.active.previousLogin : state.lastLogin,
+    } };
+  });
 }

@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const session = await getAppSession();
+  const session = await getAppSession("write");
   if (!session?.user) return NextResponse.json({error:"Unauthorized"},{status:401});
   const body = await request.json().catch(() => ({}));
   const id = idText(body.worksheet_id);

@@ -3,7 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { ddb } from "@/lib/dynamo";
-import { ADMINISTRATOR, CUSTOMER, POWER_USER, type AccessAssignment, type CustomerRole } from "@/lib/cube-permissions";
+import { ADMINISTRATOR, CUSTOMER, POWER_USER, READ_ONLY, type AccessAssignment, type CustomerRole } from "@/lib/cube-permissions";
 
 export const RBAC_TABLE = "p72-CUBE-RBAC";
 export const AUDIT_TABLE = "p72-CUBE-AUDIT";
@@ -86,16 +86,17 @@ export async function resolveCubeAccess(id: string) {
     const assignment = await readRbac<UserRecord>(userKey(id));
     if (!assignment?.enabled || assignment.removed) return null;
     const administrator = assignment.roleId === ADMINISTRATOR;
-    const staff = administrator || assignment.roleId === POWER_USER;
+    const canWrite = administrator || assignment.roleId === POWER_USER;
+    const staff = canWrite || assignment.roleId === READ_ONLY;
     if (assignment.roleId === CUSTOMER) {
       if (!assignment.permissions?.includes("bill.view") || !assignment.customerIds.length) return null;
-      return { administrator: false, staff: false, permissions: assignment.permissions, customerIds: assignment.customerIds };
+      return { administrator: false, staff: false, canWrite: false, permissions: assignment.permissions, customerIds: assignment.customerIds };
     }
     const role = staff ? null : await readRbac<CustomerRole>({ PK: "ROLE", SK: assignment.roleId });
     if (!staff && !role) return null;
     const customerIds = role?.customerId ? assignment.customerIds.filter(id => id === role.customerId) : assignment.customerIds;
     if (!staff && (!role?.permissions.includes("bill.view") || !customerIds.length)) return null;
-    return { administrator, staff, permissions: role?.permissions ?? [], customerIds };
+    return { administrator, staff, canWrite, permissions: role?.permissions ?? [], customerIds };
   } catch (error) {
     if (error instanceof Error && error.name === "ResourceNotFoundException") return null;
     throw error;

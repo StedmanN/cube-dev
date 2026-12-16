@@ -547,7 +547,7 @@ export async function POST(
   // Authenticate before accepting uploads or writing to
   // RP and estimates tables. Add role-based authorization.
   // ========================================================
-  const session = await getAppSession();
+  const session = await getAppSession("write");
   if (!session?.user) {
     return Response.json(
       { ok: false, error: "Unauthorized" },

@@ -2,7 +2,7 @@
 
 import { Activity, ChevronRight, Search } from "lucide-react";
 import { useState } from "react";
-import { ADMINISTRATOR, CUSTOMER, CUSTOMER_PERMISSIONS, POWER_USER, type CustomerPermission } from "@/lib/cube-permissions";
+import { ADMINISTRATOR, CUSTOMER, CUSTOMER_PERMISSIONS, POWER_USER, READ_ONLY, type CustomerPermission } from "@/lib/cube-permissions";
 
 export type AuditEvent = {
   id: string;
@@ -20,7 +20,7 @@ const labels: Record<string, string> = {
   "create-user": "User added", "save-user": "User updated", "remove-user": "User deleted",
   "restore-user": "User restored", "assign-user": "User access changed", "save-role": "Role saved",
   "save-set": "Permission set saved", "release-bill": "Bill released", sign_in: "Signed in",
-  sign_in_failed: "Sign-in denied", logout: "Signed out", idle_timeout: "Session timed out",
+  sign_in_failed: "Sign-in denied", logout: "Signed out", idle_timeout: "Session timed out", absolute_timeout: "Maximum session duration reached",
   "bootstrap-admin": "First Administrator assigned",
 };
 
@@ -28,6 +28,7 @@ const reasons: Record<string, string> = {
   invalid_request: "Required sign-in information was missing or invalid.",
   credentials_rejected: "Credentials were rejected.",
   rate_limited: "Too many sign-in attempts.",
+  account_locked: "Sign-in temporarily blocked by the account attempt limit or another pending sign-in.",
   notice_required: "Notice and consent had not been acknowledged.",
   session_unavailable: "CUBE couldn't start the session.",
   no_cube_access: "The account did not have CUBE access.",
@@ -49,6 +50,7 @@ function identity(value: string) {
 function roleLabel(value: string) {
   if (value === ADMINISTRATOR) return "Administrator";
   if (value === POWER_USER) return "Power User";
+  if (value === READ_ONLY) return "Read Only";
   if (value === CUSTOMER) return "Customer";
   return value ? "Custom role (" + value + ")" : "No role assigned";
 }

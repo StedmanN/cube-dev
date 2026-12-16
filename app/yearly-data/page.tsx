@@ -109,7 +109,7 @@ export default async function YearlyDataPage() {
         <div className="ce-topbar-right">
 
           {isLocalAuth ? (
-            <DevUserMenu name={displayName} />
+            <DevUserMenu name={displayName} previousLogin={session.devPreviousLogin} />
           ) : (
             <div className="ce-user">
               <div className="ce-avatar">{userInitials}</div>

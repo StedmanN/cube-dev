@@ -12,10 +12,11 @@ export async function getAuthenticatedSession() {
   return auth();
 }
 
-export async function getAppSession(scope: "staff" | "authenticated" = "staff") {
+export async function getAppSession(scope: "staff" | "authenticated" | "write" = "staff") {
   const session = await getAuthenticatedSession();
   if (scope === "authenticated" || !isLocalAuth || !session?.user) return session;
-  return (await resolveCubeAccess(session.user.id))?.staff ? session : null;
+  const access = await resolveCubeAccess(session.user.id);
+  return access?.staff && (scope !== "write" || access.canWrite) ? session : null;
 }
 
 export async function requireAppSession() {

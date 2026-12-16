@@ -132,7 +132,7 @@ export async function PUT(request: Request) {
   // Enable the auth import above and uncomment this block when
   // authenticated access is required for this endpoint.
   // ============================================================
-  const session = await getAppSession();
+  const session = await getAppSession("write");
   if (!session?.user) {
     return NextResponse.json(
       { error: "Unauthorized" },
@@ -3281,7 +3281,7 @@ export async function DELETE(request: Request) {
   // Enable the auth import above and uncomment this block when
   // authenticated access is required for this endpoint.
   // ============================================================
-  const session = await getAppSession();
+  const session = await getAppSession("write");
   if (!session?.user) {
     return NextResponse.json(
       { error: "Unauthorized" },
@@ -5095,7 +5095,7 @@ export async function POST(request: Request) {
   // Enable the auth import above and uncomment this block when
   // authenticated access is required for this endpoint.
   // ============================================================
-  const session = await getAppSession();
+  const session = await getAppSession("write");
   if (!session?.user) {
     return NextResponse.json(
       { error: "Unauthorized" },

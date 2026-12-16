@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 
@@ -32,8 +32,11 @@ test("customer and disabled users cannot enter the existing staff session bounda
   assert.equal(await auth.getAuthenticatedSession(), session);
   access = null;
   assert.equal(await auth.getAppSession(), null);
-  access = { staff: true };
+  access = { staff: true, canWrite: false };
   assert.equal(await auth.getAppSession(), session);
+  assert.equal(await auth.getAppSession("write"), null);
+  access = { staff: true, canWrite: true };
+  assert.equal(await auth.getAppSession("write"), session);
 });
 
 test("access mutations fence concurrent Administrator removals and include audit atomically", async () => {
@@ -185,6 +188,9 @@ test("Administrators manage email accounts and customer permissions without expo
   assert.deepEqual((await rbac.resolveCubeAccess(id)).customerIds, ["account-one"]);
   assert.equal((await save({ ...customer, userId: id, email: "changed@example.com", permissions: ["bill.view", "bill.download"], password: "" })).status, 200);
   assert.deepEqual((await rbac.resolveCubeAccess(id)).permissions, ["bill.view", "bill.download"]);
+  assert.equal((await save({ ...customer, userId: id, roleId: "read-only", password: "" })).status, 200);
+  assert.deepEqual(await rbac.resolveCubeAccess(id), { administrator: false, staff: true, canWrite: false, permissions: [], customerIds: [] });
+  assert.equal((await save({ ...customer, userId: id, password: "", permissions: ["bill.view", "bill.download"] })).status, 200);
   assert.equal((await rbac.findDevLogin("test@example.com")).email, "test@example.com");
   assert.equal(await rbac.findDevLogin("changed@example.com"), null);
   assert.equal((await save({ ...customer, userId: "dev:dormant", roleId: "administrator", password: "" })).status, 400);
@@ -226,4 +232,55 @@ test("a customer-scoped role cannot expose another linked account", async () => 
     }) } },
   });
   assert.deepEqual((await rbac.resolveCubeAccess("dev:customer")).customerIds, ["own"]);
+});
+
+test("every business mutation route uses the staff write boundary", () => {
+  const routes = readdirSync(new URL("../app/api/", import.meta.url), { recursive: true })
+    .filter(file => file.endsWith("route.ts"))
+    .map(file => String(file).replaceAll("\\", "/"));
+  let guarded = 0;
+  for (const route of routes) {
+    // Administration has its own administrator guard. Session activity is not
+    // a business mutation. Intensity suggestions calculate previews only.
+    if (["administration/route.ts", "dev/session/route.ts", "auth/[...nextauth]/route.ts",
+      "yearly-data/intensity-suggestions/route.ts"].includes(route)) continue;
+    const source = readFileSync(new URL("../app/api/" + route, import.meta.url), "utf8");
+    const ast = ts.createSourceFile(route, source, ts.ScriptTarget.Latest, true);
+    for (const node of ast.statements) {
+      if (!ts.isFunctionDeclaration(node) || !node.name ||
+          !["POST", "PUT", "PATCH", "DELETE"].includes(node.name.text)) continue;
+      assert.match(node.getText(ast), /getAppSession\("write"\)/, route + " " + node.name.text);
+      guarded++;
+    }
+  }
+  assert.ok(guarded >= 30, "Business mutation handlers were enumerated");
+});
+
+test("read-only user can read staff pages but cannot release bills or access Administration", async () => {
+  const row = { roleId: "read-only", enabled: true, customerIds: [] };
+  const doubles = { "server-only": {}, "@/lib/cube-permissions": permissions,
+    "@/lib/dynamo": { ddb: { send: async () => ({ Item: row }) } } };
+  const rbac = load("lib/cube-rbac.ts", doubles);
+  const auth = load("lib/app-session.ts", {
+    "server-only": {}, "@/lib/auth-mode": authMode, "@/lib/auth": {},
+    "@/lib/cube-rbac": rbac, "@/dev-only/auth/session": { getDevSession: async () => session },
+  });
+  assert.equal(await auth.getAppSession(), session);
+  assert.equal(await auth.getAppSession("write"), null);
+  assert.equal((await rbac.resolveCubeAccess(session.user.id)).administrator, false);
+  const release = load("app/api/billing/release/route.ts", {
+    "@/lib/app-session": auth, "@/lib/auth-mode": authMode, "@/lib/cube-permissions": permissions,
+    "@/lib/json-mutation-request": { readJsonMutation: () => assert.fail("Read-only user parsed a write") },
+    "@/lib/dynamo": { ddb: { send: () => assert.fail("Read-only user wrote to DB") } },
+    "@/lib/cube-rbac": rbac, "@/lib/cube-bill-release": { billReleaseStatus: async () => ({ current: null }) },
+  });
+  assert.equal((await release.GET(new Request("http://localhost/api/billing/release?period=175"))).status, 200);
+  assert.equal((await release.POST(new Request("http://localhost/api/billing/release", { method: "POST" }))).status, 403);
+  row.roleId = "power-user";
+  assert.equal(await auth.getAppSession("write"), session);
+  row.roleId = "administrator";
+  assert.equal(await auth.getAppSession("write"), session);
+  row.enabled = false;
+  assert.equal(await auth.getAppSession(), null);
+  assert.equal(await auth.getAppSession("write"), null);
 });

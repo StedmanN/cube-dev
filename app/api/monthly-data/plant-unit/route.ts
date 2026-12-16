@@ -99,7 +99,7 @@ export async function POST(request: NextRequest) {
   // ========================================================
   // AUTHENTICATION - Uncomment when production auth is enabled.
   // ========================================================
-  const session = await getAppSession();
+  const session = await getAppSession("write");
   if (!session?.user) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
@@ -187,7 +187,7 @@ export async function DELETE(request: NextRequest) {
   // ========================================================
   // AUTHENTICATION - Uncomment when production auth is enabled.
   // ========================================================
-  const session = await getAppSession();
+  const session = await getAppSession("write");
   if (!session?.user) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }

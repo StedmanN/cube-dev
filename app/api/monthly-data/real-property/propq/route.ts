@@ -475,7 +475,7 @@ export async function POST(request: Request) {
   // PRODUCTION AUTHENTICATION (DISABLED)
   // Enable the auth import above and this check before deployment.
   // ============================================================
-  const session = await getAppSession();
+  const session = await getAppSession("write");
   if (!session?.user) {
     return Response.json(
       { ok: false, error: "Unauthorized" },

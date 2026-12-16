@@ -4,7 +4,7 @@ import { getAuthenticatedSession } from "@/lib/app-session";
 import { isLocalAuth } from "@/lib/auth-mode";
 import { readJsonMutation } from "@/lib/json-mutation-request";
 import { ddb } from "@/lib/dynamo";
-import { ADMINISTRATOR, CUSTOMER, POWER_USER, CUSTOMER_PERMISSIONS, type CustomerPermission, type CustomerRole } from "@/lib/cube-permissions";
+import { ADMINISTRATOR, CUSTOMER, POWER_USER, READ_ONLY, CUSTOMER_PERMISSIONS, type CustomerPermission, type CustomerRole } from "@/lib/cube-permissions";
 import { AUDIT_PARTITION, AUDIT_TABLE, AccessError, accessAudit, accessState, commitAccessChange, listRbac, localAccounts, publicAssignment, resolveCubeAccess, userKey, type UserRecord } from "@/lib/cube-rbac";
 
 import { hashDevPassword } from "@/dev-only/auth/users.mjs";
@@ -112,8 +112,8 @@ async function saveUser(body: Record<string, unknown>, actor: string, state: Awa
   if (!creating && !account) throw new AccessError("This user could not be found.", 404);
 
   const roleId = removing ? "" : body.roleId;
-  if (roleId !== "" && roleId !== ADMINISTRATOR && roleId !== POWER_USER && roleId !== CUSTOMER) {
-    throw new AccessError("Choose Administrator, Power User, Customer, or No role.");
+  if (roleId !== "" && roleId !== ADMINISTRATOR && roleId !== POWER_USER && roleId !== READ_ONLY && roleId !== CUSTOMER) {
+    throw new AccessError("Choose Administrator, Power User, Read Only, Customer, or No role.");
   }
   if (!removing && typeof body.enabled !== "boolean") throw new AccessError("Choose an access status.");
   const enabled = !removing && !!roleId && body.enabled === true;

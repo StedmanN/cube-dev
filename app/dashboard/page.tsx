@@ -1085,7 +1085,7 @@ export default async function Dashboard({
 
 
           {isLocalAuth ? (
-            <DevUserMenu name={displayName} />
+            <DevUserMenu name={displayName} previousLogin={session.devPreviousLogin} />
           ) : (
             <div className="ce-user">
 
