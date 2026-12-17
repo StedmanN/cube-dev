@@ -128,34 +128,6 @@ const MONTHS = [
 
 ];
 
-const FISCAL_MONTHS = [
-
-  "October",
-
-  "November",
-
-  "December",
-
-  "January",
-
-  "February",
-
-  "March",
-
-  "April",
-
-  "May",
-
-  "June",
-
-  "July",
-
-  "August",
-
-  "September",
-
-];
-
 const UTILITY_NAMES: Record<string, string> = {
 
   EL: "Electric",
@@ -264,42 +236,44 @@ function numberValue(value: unknown): number {
 
 }
 
-function getCurrentFY(): string {
-
-  const now = new Date();
-
-  const month = now.getMonth() + 1;
-
-  return String(month >= 10 ? now.getFullYear() + 1 : now.getFullYear());
-
+// Use the local billing calendar even when the server runs in UTC.
+function getCalendarMonth(now: Date) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "numeric",
+  }).formatToParts(now);
+  return {
+    year: Number(parts.find((part) => part.type === "year")?.value),
+    month: Number(parts.find((part) => part.type === "month")?.value),
+  };
 }
 
-function getCurrentMonth(): string {
-
-  return MONTHS[new Date().getMonth()];
-
+function fiscalYearForMonth(calendarYear: string, month: string): string {
+  return String(Number(calendarYear) + (MONTHS.indexOf(month) >= 9 ? 1 : 0));
 }
 
-function getFiscalYears(selectedFY: string): string[] {
+function getDashboardPeriod(requestedYear: string, requestedMonth: string, now = new Date(), legacyFY = "") {
+  const { year, month } = getCalendarMonth(now);
+  const previousMonth = month === 1 ? 12 : month - 1;
+  const previousYear = month === 1 ? year - 1 : year;
+  const hasRequestedMonth = MONTHS.includes(requestedMonth);
+  const selectedMonth = hasRequestedMonth ? requestedMonth : MONTHS[previousMonth - 1];
+  // Honor existing fiscal-year bookmarks while new links use calendar year.
+  const selectedYear = /^\d{4}$/.test(requestedYear)
+    ? requestedYear
+    : /^\d{4}$/.test(legacyFY)
+      ? String(Number(legacyFY) - (MONTHS.indexOf(selectedMonth) >= 9 ? 1 : 0))
+      : String(hasRequestedMonth ? year : previousYear);
 
-  const currentFY = Number(getCurrentFY());
+  return { selectedYear, selectedMonth };
+}
 
-  const requestedFY = Number(selectedFY);
-
-  const highestFY = Math.max(
-
-    currentFY,
-
-    Number.isFinite(requestedFY) ? requestedFY : currentFY,
-
-  );
-
-  return Array.from({ length: 12 }, (_, index) =>
-
-    String(highestFY - index),
-
-  );
-
+function getCalendarYears(selectedYear: string): string[] {
+  const { year } = getCalendarMonth(new Date());
+  const requestedYear = Number(selectedYear);
+  const highestYear = Math.max(year, Number.isFinite(requestedYear) ? requestedYear : year);
+  return Array.from({ length: 12 }, (_, index) => String(highestYear - index));
 }
 
 function variancePercent(
@@ -799,13 +773,23 @@ const loadLegacyRPSummary = unstable_cache(
 );
 
 async function loadDashboardData(
-  selectedFY: string,
+  selectedYear: string,
   selectedMonth: string,
 ): Promise<DashboardData> {
-  const core = await loadFYCoreCached(selectedFY);
-  const zeroReadingMeters = core.zeroReadingMeters;
+  const selectedFY = fiscalYearForMonth(selectedYear, selectedMonth);
+  // A calendar year spans two stored fiscal years. Reuse the existing FY
+  // caches and include only Jan–Sep from the first, Oct–Dec from the second.
+  const [firstCore, secondCore] = await Promise.all([
+    loadFYCoreCached(selectedYear),
+    loadFYCoreCached(String(Number(selectedYear) + 1)),
+  ]);
+  const zeroReadingMeters = (selectedFY === selectedYear ? firstCore : secondCore).zeroReadingMeters;
+  const calendarPeriods = [
+    ...firstCore.periods.filter(({ month }) => MONTHS.slice(0, 9).includes(month)),
+    ...secondCore.periods.filter(({ month }) => MONTHS.slice(9).includes(month)),
+  ];
   const workingPeriods = new Map<string, WorkingPeriod>(
-    core.periods.map(({ month, ...period }) => [
+    calendarPeriods.map(({ month, ...period }) => [
       month,
       {
         ...period,
@@ -883,9 +867,9 @@ async function loadDashboardData(
   const invoicesLoaded = selectedPeriod.invoiceCount > 0;
   const validationReviews = 0;
 
-  // FY reconciliation trend
+  // Calendar-year reconciliation trend
   // ----------------------------------------------------------
-  const reconciliation = FISCAL_MONTHS.map((month) => {
+  const reconciliation = MONTHS.map((month) => {
     const period = workingPeriods.get(month);
     return {
       month,
@@ -920,10 +904,10 @@ async function loadDashboardData(
   // Final dashboard contract
   // ----------------------------------------------------------
   return {
-    selectedFY,
+    selectedYear,
     selectedMonth,
     billingPeriodId: selectedBillingPeriodId,
-    fiscalYears: getFiscalYears(selectedFY),
+    calendarYears: getCalendarYears(selectedYear),
     processing: {
       realPropertyLoaded,
       estimatesGenerated,
@@ -968,6 +952,8 @@ async function loadDashboardData(
 type DashboardPageProps = {
 
   searchParams?: Promise<{
+
+    year?: string;
 
     fy?: string;
 
@@ -1031,25 +1017,15 @@ export default async function Dashboard({
 
     : {};
 
-  const requestedFY = text(params.fy);
+  const requestedYear = text(params.year);
 
   const requestedMonth = text(params.month);
 
-  const selectedFY = /^\d{4}$/.test(requestedFY)
-
-    ? requestedFY
-
-    : getCurrentFY();
-
-  const selectedMonth = MONTHS.includes(requestedMonth)
-
-    ? requestedMonth
-
-    : getCurrentMonth();
+  const { selectedYear, selectedMonth } = getDashboardPeriod(requestedYear, requestedMonth, new Date(), text(params.fy));
 
   const dashboardData = await loadDashboardData(
 
-    selectedFY,
+    selectedYear,
 
     selectedMonth,
 
@@ -1201,7 +1177,7 @@ export default async function Dashboard({
 
         <main className="ce-main">
 
-          <DashboardClient data={dashboardData} />
+          <DashboardClient key={`${selectedYear}-${selectedMonth}`} data={dashboardData} />
 
         </main>
 

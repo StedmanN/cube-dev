@@ -29,11 +29,11 @@ import {
 // ============================================================
 
 export type DashboardData = {
-  selectedFY: string;
+  selectedYear: string;
   selectedMonth: string;
   billingPeriodId: number | null;
 
-  fiscalYears: string[];
+  calendarYears: string[];
 
   processing: {
     realPropertyLoaded: boolean;
@@ -99,10 +99,7 @@ type DashboardClientProps = {
 // CONSTANTS
 // ============================================================
 
-const FISCAL_MONTHS = [
-  "October",
-  "November",
-  "December",
+const MONTHS = [
   "January",
   "February",
   "March",
@@ -112,6 +109,9 @@ const FISCAL_MONTHS = [
   "July",
   "August",
   "September",
+  "October",
+  "November",
+  "December",
 ];
 
 const UTILITY_ICONS: Record<
@@ -372,10 +372,10 @@ export function DashboardClient({
     useRouter();
 
   const [
-    selectedFY,
-    setSelectedFY,
+    selectedYear,
+    setSelectedYear,
   ] = useState(
-    data.selectedFY,
+    data.selectedYear,
   );
 
   const [
@@ -433,13 +433,13 @@ export function DashboardClient({
     );
 
   function navigate(
-    fy: string,
+    year: string,
     month: string,
   ) {
     const params =
       new URLSearchParams();
 
-    params.set("fy", fy);
+    params.set("year", year);
     params.set(
       "month",
       month,
@@ -450,12 +450,12 @@ export function DashboardClient({
     );
   }
 
-  function changeFY(
-    fy: string,
+  function changeYear(
+    year: string,
   ) {
-    setSelectedFY(fy);
+    setSelectedYear(year);
     navigate(
-      fy,
+      year,
       selectedMonth,
     );
   }
@@ -468,7 +468,7 @@ export function DashboardClient({
     );
 
     navigate(
-      selectedFY,
+      selectedYear,
       month,
     );
   }
@@ -497,28 +497,28 @@ export function DashboardClient({
         <div className="ce-dashboard-period-controls">
           <label>
             <span>
-              Fiscal Year
+              Calendar Year
             </span>
 
             <select
-              value={selectedFY}
+              value={selectedYear}
               onChange={(
                 event,
               ) =>
-                changeFY(
+                changeYear(
                   event
                     .target
                     .value,
                 )
               }
             >
-              {data.fiscalYears.map(
-                (fy) => (
+              {data.calendarYears.map(
+                (year) => (
                   <option
-                    key={fy}
-                    value={fy}
+                    key={year}
+                    value={year}
                   >
-                    FY {fy}
+                    {year}
                   </option>
                 ),
               )}
@@ -544,7 +544,7 @@ export function DashboardClient({
                 )
               }
             >
-              {FISCAL_MONTHS.map(
+              {MONTHS.map(
                 (month) => (
                   <option
                     key={
@@ -691,7 +691,7 @@ export function DashboardClient({
             data.kpis
               .meteredConsumption,
           )}
-          detail={`${data.selectedMonth} FY ${data.selectedFY}`}
+          detail={`${data.selectedMonth} ${data.selectedYear}`}
           icon={Gauge}
           tone="purple"
         />
@@ -753,18 +753,18 @@ export function DashboardClient({
       </section>
 
       {/* ======================================================
-          FY RECONCILIATION CHART
+          CALENDAR YEAR RECONCILIATION CHART
       ====================================================== */}
 
       <section className="ce-dashboard-panel">
         <div className="ce-dashboard-panel-heading">
           <div>
             <p>
-              Fiscal Year
+              Calendar Year
             </p>
 
             <h2>
-              FY {data.selectedFY} Consumption Reconciliation
+              {data.selectedYear} Consumption Reconciliation
             </h2>
 
             <span>

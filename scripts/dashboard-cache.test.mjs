@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 // The cache double deliberately uses JSON serialization, like Next's cache.
 function fixture() {
   const source = readFileSync(new URL("../app/dashboard/page.tsx", import.meta.url), "utf8");
-  const { outputText } = ts.transpileModule(source + "\nexport { loadDashboardData };", {
+  const { outputText } = ts.transpileModule(source + "\nexport { loadDashboardData, getDashboardPeriod };", {
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.CommonJS,
@@ -107,6 +107,7 @@ function fixture() {
   new Function("require", "exports", outputText)(id => id in hooks ? hooks[id] : require(id), exports);
   return {
     load: (month, fy = "2026") => exports.loadDashboardData(fy, month),
+    period: (date, year = "", month = "", legacyFY = "") => exports.getDashboardPeriod(year, month, new Date(date), legacyFY),
     page: () => exports.default({ searchParams: Promise.resolve({ fy: "2026", month: "September" }) }),
     counts, stateReads, states, tables,
     advance: ms => { now += ms; },
@@ -115,6 +116,54 @@ function fixture() {
     setSession: value => { session = value; },
   };
 }
+
+test("dashboard defaults to the previous calendar month and calendar year in Central time", () => {
+  const f = fixture();
+  const cases = [
+    ["2026-12-17T12:00:00Z", "2026", "November"],
+    ["2027-01-01T06:00:00Z", "2026", "December"],
+    ["2026-10-01T05:00:00Z", "2026", "September"],
+    ["2026-10-01T04:59:59Z", "2026", "August"],
+    ["2026-11-01T12:00:00Z", "2026", "October"],
+    ["2027-03-31T12:00:00Z", "2027", "February"],
+  ];
+  for (const [date, selectedYear, selectedMonth] of cases) {
+    assert.deepEqual(f.period(date), { selectedYear, selectedMonth }, date);
+  }
+});
+
+test("dashboard honors explicit calendar selections and legacy fiscal-year links", () => {
+  const f = fixture();
+  const date = "2026-10-15T12:00:00Z";
+  assert.deepEqual(f.period(date, "2025", "February"), { selectedYear: "2025", selectedMonth: "February" });
+  assert.deepEqual(f.period(date, "2024"), { selectedYear: "2024", selectedMonth: "September" });
+  assert.deepEqual(f.period(date, "", "October"), { selectedYear: "2026", selectedMonth: "October" });
+  assert.deepEqual(f.period(date, "invalid", "invalid"), { selectedYear: "2026", selectedMonth: "September" });
+  assert.deepEqual(f.period(date, "", "November", "2027"), { selectedYear: "2026", selectedMonth: "November" });
+  assert.deepEqual(f.period(date, "2025", "November", "2027"), { selectedYear: "2025", selectedMonth: "November" });
+});
+
+test("calendar reconciliation combines the correct months from both stored fiscal years", async () => {
+  const f = fixture();
+  f.tables["p72-CUBE-METER-READINGS"].push(
+    { fy: 2026, billing_month_nm: "November", billing_period_id: 172, meterid: "M1", consumption: 999, used_in_calculation: 1 },
+    { fy: 2027, billing_month_nm: "November", billing_period_id: 184, meterid: "M1", consumption: 400, used_in_calculation: 1 },
+    { fy: 2027, billing_month_nm: "February", billing_period_id: 187, meterid: "M1", consumption: 888, used_in_calculation: 1 },
+  );
+  f.tables["p72-CUBE-INVOICES"].push(
+    { fy: 2027, billing_month_nm: "November", billing_period_id: 184, utility_type_cd: "NG", consumption: 5, consumption_um: "MCF", charge: 25 },
+  );
+  const data = await f.load("November", "2026");
+  assert.equal(data.selectedYear, "2026");
+  assert.equal(data.billingPeriodId, 184);
+  assert.equal(data.kpis.meteredConsumption, 400 * 0.001031);
+  assert.equal(data.kpis.invoiceCharges, 25);
+  assert.deepEqual(data.reconciliation.map(p => p.month), ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]);
+  assert.equal(data.reconciliation.find(p => p.month === "February").billingPeriodId, 175);
+  assert.equal(data.reconciliation.find(p => p.month === "November").billingPeriodId, 184);
+  assert.equal(f.stateReads.has(172), false);
+  assert.equal(f.stateReads.has(187), false);
+});
 
 test("dashboard caches compact totals, ignores historical generations, and keeps month-specific metrics", async () => {
   const f = fixture();
