@@ -2,6 +2,7 @@
 
 import { Activity, ChevronDown, ChevronRight, Search, UserPlus, UserRound, Users, X } from "lucide-react";
 import SecurityAudit, { type AuditEvent } from "./security-audit";
+import ActiveSessions from "./active-sessions";
 import { useCallback, useEffect, useState } from "react";
 import { ADMINISTRATOR, CUSTOMER, POWER_USER, READ_ONLY, CUSTOMER_PERMISSIONS, type AccessAssignment, type CustomerPermission, type CustomerRole } from "@/lib/cube-permissions";
 
@@ -281,6 +282,9 @@ export default function AdministrationClient() {
         <h2>Select a user</h2><p>Choose a user to edit their sign-in, role, and billing access.</p>
       </section>}
     </div>}
-    {tab === "Security Audit" && <SecurityAudit events={events} customers={data.customers} />}
+    {tab === "Security Audit" && <>
+      <ActiveSessions roleLabel={id => label(id, data.roles)} onTerminated={() => void load(true).catch(error => setError(error.message))} onRefreshAudit={async () => { setError(""); await load(true); }} />
+      <SecurityAudit events={events} customers={data.customers} />
+    </>}
   </>;
 }

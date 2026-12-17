@@ -147,7 +147,7 @@ export async function startDevSession(
     .setExpirationTime(absoluteExpiry)
     .sign(await signingKey());
 
-  await registerDevSession(user.username, attempt, sessionId, absoluteExpiry);
+  await registerDevSession(user.username, attempt, sessionId, absoluteExpiry, passwordVersion(user.passwordHash, user.sessionVersion));
   try {
     await auditDevAuthEvent({ event: "sign_in", actor: user.username, sessionId });
   } catch (error) {
@@ -182,7 +182,7 @@ async function readDevSession() {
       return null;
     }
     const idleSeconds = access.administrator ? ADMINISTRATOR_IDLE_SECONDS : NONPRIVILEGED_IDLE_SECONDS;
-    const status = await checkDevSession(user.username, payload.jti!, idleSeconds);
+    const status = await checkDevSession(user.username, payload.jti!, idleSeconds, false, passwordVersion(user.passwordHash, user.sessionVersion));
     if (!status) return null;
     if (status.status !== "active") {
       await auditDevAuthEvent({ event: status.status, actor: user.username, sessionId: payload.jti!, deadline: status.expiresAt * 1000 })

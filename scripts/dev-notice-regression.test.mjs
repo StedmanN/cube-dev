@@ -558,6 +558,25 @@ test("last login reflects the previous successful login and does not advance aft
   assert.equal(persisted.includes(decodeJwt(second.readCookie().value).jti), false);
 });
 
+test("an existing session gains monitoring metadata without extending its idle deadline", async t => {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const db = authStateDb();
+  const { session } = fixture(loadStore(db));
+  await openDevSession(session);
+  const row = [...db.rows.values()][0];
+  assert.equal(typeof row.active.credentialVersion, "string");
+  delete row.active.credentialVersion;
+  const originalActivity = row.active.lastActivityAt;
+  t.mock.timers.setTime(now + 60_000);
+  const result = await session.getDevSession();
+  assert.ok(result);
+  const backfilled = [...db.rows.values()][0];
+  assert.equal(typeof backfilled.active.credentialVersion, "string");
+  assert.equal(backfilled.active.lastActivityAt, originalActivity);
+  assert.equal(result.expires, new Date(now + 900_000).toISOString());
+});
+
 test("parallel requests cannot reserve two password attempts or create two active sessions", async () => {
   const db = authStateDb();
   const store1 = loadStore(db), store2 = loadStore(db);

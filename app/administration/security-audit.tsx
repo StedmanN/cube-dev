@@ -21,7 +21,7 @@ const labels: Record<string, string> = {
   "restore-user": "User restored", "assign-user": "User access changed", "save-role": "Role saved",
   "save-set": "Permission set saved", "release-bill": "Bill released", sign_in: "Signed in",
   sign_in_failed: "Sign-in denied", logout: "Signed out", idle_timeout: "Session timed out", absolute_timeout: "Maximum session duration reached",
-  "bootstrap-admin": "First Administrator assigned",
+  "bootstrap-admin": "First Administrator assigned", "terminate-session": "Session terminated by Administrator",
 };
 
 const reasons: Record<string, string> = {

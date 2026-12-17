@@ -115,3 +115,23 @@
 .admin-audit-filters .admin-audit-search { margin: 0; }
 .admin-audit-event .admin-person strong { white-space: normal; overflow-wrap: anywhere; }
 .admin-badge-denied { color: #922e36; background: #fceced; }
+
+.admin-sessions-panel { margin-bottom: 16px; }
+.admin-sessions-panel h2 .admin-count { display: inline-block; vertical-align: middle; margin-left: 5px; }
+.admin-session-refresh { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.admin-session-refresh-status { display: flex; align-items: center; gap: 5px; }
+.admin-session-refreshing { animation: admin-session-spin .9s linear infinite; }
+@keyframes admin-session-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .admin-session-refreshing { animation: none; } }
+.admin-sessions-body { padding: 0 18px 14px; display: grid; gap: 12px; }
+.admin-session-table-wrap { overflow-x: auto; }
+.admin-session-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
+.admin-session-table th { font-size: 12px; color: var(--admin-muted); background: var(--admin-field); }
+.admin-session-table th, .admin-session-table td { padding: 10px; border-bottom: 1px solid var(--admin-border); vertical-align: middle; }
+.admin-session-table td:not(:first-child) { white-space: nowrap; }
+.admin-session-table td:first-child { min-width: 160px; overflow-wrap: anywhere; }
+.admin-session-table td small { display: block; color: var(--admin-muted); margin: 3px 0; }
+.admin-session-table td .admin-badge { display: inline-block; }
+.admin-session-end { color: #922e36; }
+.admin-session-confirm { display: grid; gap: 10px; padding: 15px; border: 1px solid var(--admin-border); border-radius: 9px; background: var(--admin-field); }
+.admin-session-confirm-actions { display: flex; justify-content: flex-end; gap: 10px; }

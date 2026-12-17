@@ -14,8 +14,9 @@ type ActiveSession = {
   expiresAt: number;
   lastActivityAt: number;
   previousLogin?: number;
+  credentialVersion?: string;
 };
-type State = {
+export type DevAuthState = {
   revision: number;
   failures: number[];
   lockedUntil?: number;
@@ -23,9 +24,11 @@ type State = {
   lastLogin?: number;
   active?: ActiveSession;
 };
+type State = DevAuthState;
 const seconds = () => Math.floor(Date.now() / 1000);
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const key = (username: string) => ({ PK: "DEV_AUTH", SK: digest(username.trim().toLowerCase()) });
+export const devSessionKey = key;
 
 async function read(username: string): Promise<State | undefined> {
   const { Item } = await ddb.send(new GetCommand({ TableName: TABLE, Key: key(username), ConsistentRead: true }));
@@ -80,18 +83,18 @@ export async function finishDevLogin(username: string, attemptId: string, valid:
 
 // One active session per account. A successful login atomically replaces the
 // older ID, while a late logout can revoke only the ID it originally received.
-export async function registerDevSession(username: string, attemptId: string, sessionId: string, expiresAt: number) {
+export async function registerDevSession(username: string, attemptId: string, sessionId: string, expiresAt: number, credentialVersion?: string) {
   return change(username, (state, now) => {
     if (state.attempt?.id !== attemptId || state.attempt.until <= now) throw new Error("Sign-in attempt expired.");
     const previousLogin = state.lastLogin;
     return { result: previousLogin, next: {
       ...state, failures: [], lockedUntil: undefined, attempt: undefined, lastLogin: now,
-      active: { ref: digest(sessionId), expiresAt, lastActivityAt: now, previousLogin },
+      active: { ref: digest(sessionId), expiresAt, lastActivityAt: now, previousLogin, credentialVersion },
     } };
   });
 }
 
-export async function checkDevSession(username: string, sessionId: string, idleSeconds: number, touch = false) {
+export async function checkDevSession(username: string, sessionId: string, idleSeconds: number, touch = false, credentialVersion?: string) {
   type Result = { status: "active"; expiresAt: number; previousLogin?: number }
     | { status: "idle_timeout" | "absolute_timeout"; expiresAt: number } | null;
   return change<Result>(username, (state, now) => {
@@ -105,10 +108,11 @@ export async function checkDevSession(username: string, sessionId: string, idleS
     };
     if (!touch || now - active.lastActivityAt < 5) return {
       result: { status: "active", expiresAt, previousLogin: active.previousLogin },
+      ...(credentialVersion && !active.credentialVersion ? { next: { ...state, active: { ...active, credentialVersion } } } : {}),
     };
     return {
       result: { status: "active", expiresAt: Math.min(active.expiresAt, now + idleSeconds), previousLogin: active.previousLogin },
-      next: { ...state, active: { ...active, lastActivityAt: now } },
+      next: { ...state, active: { ...active, lastActivityAt: now, ...(credentialVersion ? { credentialVersion } : {}) } },
     };
   });
 }
