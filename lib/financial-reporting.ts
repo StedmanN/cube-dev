@@ -1,4 +1,4 @@
-import { normalizeReportingUtility, type CostRow, type ReportingSplit, type UtilityCode } from "./3556-reporting";
+import { normalizeReportingUtility, type CostRow, type EmbeddedElectricitySnapshot, type ReportingSplit, type UtilityCode } from "./3556-reporting";
 
 import { CANDIDATE_CROSSWALK } from "./reporting-crosswalk";
 import type { AccountingCode } from "./reporting-crosswalk";
@@ -14,6 +14,7 @@ export type ReportEntry = {
   reconciliationId: string; facilityNumber: string; allocationSource: string;
   allocatedConsumption: number; consumptionUnit: string;
   appliedRate: number | null; rateId: string; rateEffectiveDate: string;
+  embeddedElectricity?: EmbeddedElectricitySnapshot;
   amount: number;
 };
 export type BuiltFinancialReport = {
@@ -48,6 +49,7 @@ export type InputCustomer = {
     rateId?: string;
     rateEffectiveDate?: string;
     reportingSplit?: ReportingSplit;
+    embeddedElectricity?: EmbeddedElectricitySnapshot;
     reportingCodes?: Record<string, AccountingCode>;
   }>;
 };
@@ -95,7 +97,7 @@ function unclassifiedEntry(customer: InputCustomer, line: InputCustomer["lines"]
   };
 }
 
-export function buildFinancialReport(data: InputBilling, kind: ReportKind): BuiltFinancialReport {
+export function buildFinancialReport(data: InputBilling, kind: ReportKind, options: { reclassifyEmbeddedElectricity?: boolean } = {}): BuiltFinancialReport {
   const issues: string[] = [];
   const entries: ReportEntry[] = [];
   const billed = new Map<string, number>();
@@ -150,6 +152,41 @@ export function buildFinancialReport(data: InputBilling, kind: ReportKind): Buil
         continue;
       }
 
+      // The RCBL (including its detail-row layout) and the stored rate split
+      // remain unchanged. Only EEIC views reclassify the direct electricity
+      // expense frozen from the originating water/sewage FINAL 3556.
+      let adjustedElectricity: EmbeddedElectricitySnapshot | undefined;
+      if (kind !== "RCBL" && options.reclassifyEmbeddedElectricity !== false &&
+          (utility === "PW" || utility === "SS") && split.rateClass !== "E") {
+        const snapshot = line.embeddedElectricity;
+        const adjustmentIssue = (reason: string) => issues.push(`${reference}: ${reason}; original EEIC classification retained.`);
+        if (!snapshot) {
+          adjustmentIssue(data.persisted ? "issued bill has no embedded electricity snapshot" : "no FINAL 3556 embedded electricity evidence");
+        } else if (snapshot.status === "REVIEW") {
+          adjustmentIssue(snapshot.issue || "embedded electricity requires review");
+        } else if (snapshot.status === "READY") {
+          const amount = snapshot.amount;
+          const residual = usd(split.purchasedUtilityAmount);
+          if (amount === null || !Number.isFinite(amount) || snapshot.ratePerUnit === null ||
+              !Number.isFinite(snapshot.ratePerUnit) || snapshot.ratePerUnit < 0 ||
+              !snapshot.rateId || snapshot.rateId !== split.rateId || snapshot.effectiveDate !== split.effectiveDate ||
+              (usd(amount) !== 0 && Math.sign(usd(amount)) !== Math.sign(residual)) || Math.abs(usd(amount)) > Math.abs(residual)) {
+            adjustmentIssue("embedded electricity cannot be reconciled to the original utility base charge");
+          } else if (usd(amount) !== 0) {
+            const electricityCode = line.reportingCodes?.EL ?? (data.persisted ? undefined : CANDIDATE_CROSSWALK.EL);
+            if (!electricityCode || !electricityCode.eeic) {
+              adjustmentIssue("no usable Electricity accounting code snapshot");
+            } else {
+              parts[0] = [utility, money(residual - usd(amount))];
+              parts.push(["EL", money(usd(amount))]);
+              adjustedElectricity = snapshot;
+            }
+          }
+        } else if (snapshot.status !== "NOT_APPLICABLE") {
+          adjustmentIssue("unrecognized embedded electricity snapshot status");
+        }
+      }
+
       // Build the split atomically. If a historical EEIC snapshot is missing,
       // do not emit only some of the line's component amounts.
       const lineEntries: ReportEntry[] = [];
@@ -162,8 +199,9 @@ export function buildFinancialReport(data: InputBilling, kind: ReportKind): Buil
           break;
         }
         hasProvisionalClassification = true; // Every supported accounting-code status is currently unapproved.
+        const embedded = component === "EL" ? adjustedElectricity : undefined;
         const sourceCostRows = split.sourceRows.filter(source => source.component === component);
-        const classificationStatus = sourceCostRows.some(source => source.classificationStatus === "PROVISIONAL")
+        const classificationStatus = embedded ? "3556 OTHER UTILITY ELECTRICITY" : sourceCostRows.some(source => source.classificationStatus === "PROVISIONAL")
           ? "PROVISIONAL"
           : sourceCostRows.length ? "IDENTIFIED" : "3556 RATE RESIDUAL";
         lineEntries.push({
@@ -188,9 +226,10 @@ export function buildFinancialReport(data: InputBilling, kind: ReportKind): Buil
           allocationSource: line.allocationSource ?? "",
           allocatedConsumption: line.allocatedConsumption ?? 0,
           consumptionUnit: line.consumptionUM ?? "",
-          appliedRate: line.rate ?? null,
+          appliedRate: embedded ? embedded.ratePerUnit : line.rate ?? null,
           rateId: line.rateId ?? "",
           rateEffectiveDate: line.rateEffectiveDate ?? "",
+          ...(embedded ? { embeddedElectricity: embedded } : {}),
           amount,
         });
       }

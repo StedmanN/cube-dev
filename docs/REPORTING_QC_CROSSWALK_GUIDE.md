@@ -23,6 +23,12 @@ When a signed-in user explicitly saves changes, the server makes a DynamoDB tran
 
 This does **not** update any `3556#...` rate/worksheet row. Saves require a signed-in session, a documented reason, strict code validation, and revision conflict checking. Historical RCBL bill versions preserve their previously snapshotted accounting codes. Saved-source reports remain read-only. No crosswalk data was written by the patch author.
 
+## EEIC reporting of electricity embedded in water and sewage
+
+- EEIC Short and EEIC Detail reclassify the **direct electricity** portion of the effective FINAL water/sewage 3556 Other Utility Cost worksheet. The per-unit component is electricity quantity × worksheet electricity rate × periods per year ÷ annual utility units. Multiply by the originating customer billing line's consumption and round to cents.
+- The amount is deducted from the existing water/sewage EEIC utility base and added under the configured Electricity code (default candidate 48020). Separately billed `PW_PUMPING` and `SS_PUMPING` lines, REM/CUBE/SRM, line-loss and administrative-overhead components, RCBL presentation, and original charges are unchanged. Rate class E does not include Other Utility Cost. CE-absorbed charges are not included.
+- New bill versions freeze the evidence and Electricity accounting-code snapshot alongside the original billing line. EEIC Detail identifies the source 3556 and calculation. Earlier saved bills without this evidence retain their original EEIC classification with a review notice; they are never repriced from current rates. Inconsistent evidence or a transfer exceeding the existing utility base also requires review, with no guessed adjustment.
+
 ## Remaining Government decisions
 
 - Provisional electricity O&M accounts 811144, 811149, 812223, 812225, 812226 need confirmation as SRM Materials.

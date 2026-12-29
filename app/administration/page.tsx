@@ -1,4 +1,4 @@
-import { CalendarDays, Database, FileText, Home, ShieldCheck, Table2 } from "lucide-react";
+import { BarChart3, CalendarDays, Database, FileText, Home, ShieldCheck, Table2 } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAuthenticatedSession } from "@/lib/app-session";
@@ -15,6 +15,7 @@ const links = [
   { href: "/data-validation", label: "Data Validation", icon: ShieldCheck },
   { href: "/monthly-data", label: "Monthly Data", icon: CalendarDays },
   { href: "/yearly-data", label: "Yearly Data", icon: Table2 },
+  { href: "/reports", label: "Report & Analysis", icon: BarChart3 },
 ];
 
 export default async function AdministrationPage() {

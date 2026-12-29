@@ -161,7 +161,9 @@ export function FinancialReportingPanel({kind}:{kind:ReportKind}) {
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState("");
   const period=171+(Number(fiscalYear)-2026)*12+MONTHS.indexOf(month);
-  const report=useMemo(()=>data?buildFinancialReport(data,"EEIC_DETAIL"):null,[data]);
+  // All familiar layouts use detail rows; the RCBL explicitly opts out of
+  // the EEIC-only electricity reclassification.
+  const report=useMemo(()=>data?buildFinancialReport(data,"EEIC_DETAIL",{reclassifyEmbeddedElectricity:kind!=="RCBL"}):null,[data,kind]);
   const unresolvedRows=report?.rows.filter(row=>(!filter||row.customerId===filter)&&row.component==="UNCLASSIFIED")??[];
   const unresolvedCents=unresolvedRows.reduce((total,row)=>total+Math.round(row.amount*100),0);
   const provisionalRows=report?.rows.filter(row=>(!filter||row.customerId===filter)&&(row.mappingStatus==="PROVISIONAL"||row.classificationStatus==="PROVISIONAL"))??[];
@@ -191,7 +193,7 @@ export function FinancialReportingPanel({kind}:{kind:ReportKind}) {
   const displayedTable=report?table():null;
   return <div className="finance-workspace">
     <h2>{kind==="RCBL"?"RCBL — Utility Cost Breakdown":kind==="EEIC_SHORT"?"EEIC Short — Accounting Summary":"EEIC Detail — Accounting Breakdown"}</h2>
-    <p>{kind === "RCBL" ? "Read-only view of the same customer charges. RCBL shows each utility's consumption and utility base cost, with REM, CUBE, and SRM combined in one Other Utilities subtotal. Other Utility Costs reflect any authorized delivery, infrastructure, and production fees included as part of approved 3556 rates. The detailed component breakdown is available in EEIC reports. Amounts and rates are unchanged." : "Read-only views of the same customer charges. EEIC Short summarizes by accounting category; EEIC Detail shows the charge lines behind those totals. Amounts and rates are unchanged."}</p>
+    <p>{kind === "RCBL" ? "Read-only view of the same customer charges. RCBL shows each utility's consumption and utility base cost, with REM, CUBE, and SRM combined in one Other Utilities subtotal. Other Utility Costs reflect any authorized delivery, infrastructure, and production fees included as part of approved 3556 rates. The detailed component breakdown is available in EEIC reports. Amounts and rates are unchanged." : "Read-only views of the same customer charges. EEIC Short summarizes by accounting category; EEIC Detail shows the charge lines behind those totals. Electricity embedded in finalized water and sewage rates is reported under Electricity, excluding line losses and overhead. Billing rates and customer totals are unchanged."}</p>
     <div className="finance-controls"><label>Fiscal year <select value={fiscalYear} disabled={loading} onChange={e=>{setFiscalYear(e.target.value);setData(null);setFilter("");}}>{Array.from({length:11},(_,i)=>2025+i).map(y=><option key={y}>{y}</option>)}</select></label><label>Billing month <select value={month} disabled={loading} onChange={e=>{setMonth(e.target.value);setData(null);setFilter("");}}>{MONTHS.map(m=><option key={m}>{m}</option>)}</select></label><label>Source <select value={view} disabled={loading} onChange={e=>{setView(e.target.value as "live"|"saved");setData(null);setFilter("");}}><option value="live">Current reconciliation preview</option><option value="saved">Issued saved RCBL version (immutable)</option></select></label><button type="button" disabled={loading} onClick={()=>void generate()}>{loading?"Generating…":"Generate report"}</button></div>
     {error&&<p className="finance-error" role="alert">{error}</p>}
     {report && <>

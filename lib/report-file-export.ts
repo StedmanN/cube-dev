@@ -17,6 +17,7 @@ export type ExportTable = {
     provisionalCount: number;
   };
   pdfColumnGroups?: Array<{ label: string; columns: number[] }>;
+  pdfAnalytics?: { source: string; draft: boolean; charts: Array<{title: string; axis: string; kind: "trend" | "breakdown"; series: Array<{ label: string; points: Array<{label: string; value: number | null}> }>}> };
 };
 
 const encoder = new TextEncoder();
@@ -149,6 +150,7 @@ export function exportPdf(input: ExportTable): Uint8Array {
     xCoords: number[];
     headerLines: string[][];
     headerHeight: number;
+    chart?: NonNullable<ExportTable["pdfAnalytics"]>["charts"][number];
   };
   const pageWidth = 1684;
   const pageHeight = 1191;
@@ -228,8 +230,11 @@ export function exportPdf(input: ExportTable): Uint8Array {
     }
   }
 
+  if (input.pdfAnalytics?.charts.length) {
+    pages.unshift(...input.pdfAnalytics.charts.map(chart=>({segments:[],issues:[],label:"",headers:[],widths:[],xCoords:[],headerLines:[],headerHeight:0,chart})));
+  }
   const issueLines = input.notes
-    .filter(note => /REVIEW:|unapproved|pending|disputed|unresolved/i.test(note))
+    .filter(note => input.pdfAnalytics || /REVIEW:|unapproved|pending|disputed|unresolved/i.test(note))
     .flatMap(note => wrapPdfText(note, 205));
   const issuePageLineCapacity = Math.max(1, Math.floor((pageHeight - 230 - bottom) / 13));
   for (let offset = 0; offset < issueLines.length; offset += issuePageLineCapacity) {
@@ -257,9 +262,9 @@ export function exportPdf(input: ExportTable): Uint8Array {
     pageIds.push(pageId);
     const commands: string[] = [];
     commands.push("0.13 0.25 0.40 rg", `0 ${pageHeight - 94} ${pageWidth} 94 re f`);
-    commands.push(drawText("72nd CE | CUBE - CUSTOMER BILLING REPORTING", left, pageHeight - 34, 12, true, [1, 1, 1]));
+    commands.push(drawText(input.pdfAnalytics ? "72nd CE | CUBE - REPORT & ANALYSIS" : "72nd CE | CUBE - CUSTOMER BILLING REPORTING", left, pageHeight - 34, 12, true, [1, 1, 1]));
     commands.push(drawText(input.title, left, pageHeight - 63, 19, true, [1, 1, 1]));
-    commands.push(drawText("PROVISIONAL CLASSIFICATIONS ARE NOT APPROVED ACCOUNTING VALUES", left, pageHeight - 115, 11, true, [0.72, 0.28, 0.08]));
+    if(!input.pdfAnalytics || input.pdfAnalytics.draft) commands.push(drawText(input.pdfAnalytics ? "DRAFT - NOT FOR OFFICIAL SUBMISSION" : "PROVISIONAL CLASSIFICATIONS ARE NOT APPROVED ACCOUNTING VALUES", left, pageHeight - 115, 11, true, [0.72, 0.28, 0.08]));
     const subtitle = page.label ? `${input.subtitle} — ${page.label}` : input.subtitle;
     commands.push(drawText(subtitle, left, pageHeight - 136, 9));
 
@@ -288,8 +293,23 @@ export function exportPdf(input: ExportTable): Uint8Array {
       }
     }
 
-    if (page.issues.length > 0) {
-      commands.push(drawText("ACCOUNTING / REPORTING REVIEW ITEMS", left, tableTop, 12, true));
+    if (page.chart) {
+      const chart=page.chart, series=chart.series, values=series.flatMap(s=>s.points.flatMap(p=>p.value===null?[]:[p.value]));
+      const colors:[[number,number,number], [number,number,number], [number,number,number], [number,number,number]]=[[.48,.13,.51],[.18,.44,.70],[.09,.57,.37],[.76,.36,.11]];
+      const max=Math.max(0,...values), min=Math.min(0,...values), range=max-min||1;
+      const fmt=(n:number)=>n.toLocaleString("en-US",{maximumFractionDigits:2});
+      commands.push(drawText(chart.title,left,tableTop,22,true),drawText(chart.axis,left,tableTop-30,13));
+      if(!values.length) commands.push(drawText("No matching chart data",left,tableTop-110,18));
+      else if(chart.kind==="trend") {
+        const gx=left+120, gy=bottom+190, gw=contentWidth-190, gh=tableTop-120-gy, y=(v:number)=>gy+(v-min)/range*gh;
+        for(let i=0;i<=4;i++){const number=min+range*i/4,yy=y(number);commands.push("0.86 0.89 0.93 RG",`${gx} ${yy} m ${gx+gw} ${yy} l S`,drawText(fmt(number),left,yy,12));}
+        series.forEach((s,si)=>{const color=colors[si%colors.length], x=(i:number)=>gx+(s.points.length===1?gw/2:i*gw/Math.max(1,s.points.length-1));commands.push(`${color.join(" ")} RG`,"2 w"); s.points.forEach((p,i)=>{if(p.value===null)return;const previous=s.points[i-1];if(previous?.value!=null)commands.push(`${x(i-1)} ${y(previous.value)} m ${x(i)} ${y(p.value)} l S`);commands.push(`${color.join(" ")} rg`,`${x(i)-2} ${y(p.value)-2} 4 4 re f`);});if(si===0){const step=Math.max(1,Math.ceil(s.points.length/12));s.points.forEach((p,i)=>{if(i%step===0||i===s.points.length-1)commands.push(drawText(p.label,x(i)-16,gy-25,11));});}if(series.length>1)commands.push(drawText(s.label,gx+(si%4)*330,gy-65-Math.floor(si/4)*24,13,true,color));});
+      } else {
+        const points=series[0]?.points??[], gx=left+360, gw=contentWidth-530, top=tableTop-108;
+        points.forEach((p,i)=>{if(p.value===null)return;const yy=top-i*72,color=colors[i%colors.length],zero=gx+(-min/range)*gw,xx=gx+((p.value-min)/range)*gw;commands.push(drawText(p.label.slice(0,45),left,yy+11,15,true),`${color.join(" ")} rg`,`${Math.min(zero,xx)} ${yy} ${Math.max(1,Math.abs(xx-zero))} 26 re f`,drawText(fmt(p.value),gx+gw+16,yy+9,14));});
+      }
+    } else if (page.issues.length > 0) {
+      commands.push(drawText(input.pdfAnalytics ? "REPORT NOTES" : "ACCOUNTING / REPORTING REVIEW ITEMS", left, tableTop, 12, true));
       let y = tableTop - 22;
       for (const issue of page.issues) {
         commands.push(drawText(issue, left + 8, y, 8));
@@ -318,7 +338,7 @@ export function exportPdf(input: ExportTable): Uint8Array {
     }
 
     commands.push("0.76 0.80 0.84 RG", `${left} 38 m ${pageWidth - right} 38 l S`);
-    commands.push(drawText("Source: CUBE billing allocations and effective FINAL Form 3556", left, 23, 7.2));
+    commands.push(drawText(input.pdfAnalytics ? `Source: ${input.pdfAnalytics.source}` : "Source: CUBE billing allocations and effective FINAL Form 3556", left, 23, 7.2));
     commands.push(drawText(`Page ${index + 1} of ${pages.length}`, pageWidth - right - 90, 23, 7.2));
     const content = commands.join("\n");
     objects[streamId] = `<< /Length ${encoder.encode(content).length} >>\nstream\n${content}\nendstream`;

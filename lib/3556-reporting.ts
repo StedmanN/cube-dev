@@ -45,7 +45,24 @@ export type Final3556 = {
   effectiveDate?: unknown;
   status?: unknown;
   utilitySystem?: unknown;
+  uom?: unknown;
   worksheet?: Record<string, unknown> | null;
+  otherUtilityWorksheet?: unknown;
+  calculatedRates?: unknown;
+};
+
+/** Frozen reporting-only evidence; never part of the RCBL charge or rate. */
+export type EmbeddedElectricitySnapshot = {
+  status: "READY" | "NOT_APPLICABLE" | "REVIEW";
+  rateId: string;
+  effectiveDate: string;
+  ratePerUnit: number | null;
+  amount: number | null;
+  electricityQuantity: number | null;
+  electricityRate: number | null;
+  periodsPerYear: number | null;
+  annualUtilityUnits: number | null;
+  issue?: string;
 };
 
 const COMPONENTS: ComponentCode[] = ["REM", "CUBE", "SRM_LABOR", "SRM_MATERIALS"];
@@ -95,6 +112,83 @@ export function normalizeReportingUtility(raw: unknown): UtilityCode | null {
     case "SS": case "SEWER": case "SEWAGE": case "SANITARYSEWER": return "SS";
     default: return null;
   }
+}
+
+/**
+ * Direct electricity expense in the selected PW/SS FINAL 3556 Other Utility
+ * Cost worksheet. Excludes line-loss and overhead adders and does not use
+ * separately billed PW_PUMPING/SS_PUMPING electricity allocations.
+ */
+export function compute3556EmbeddedElectricity(input: {
+  rate: Final3556 | null;
+  rateKey: string;
+  utility: unknown;
+  consumption: number;
+  consumptionUM: unknown;
+  originalCharge: number | null;
+}): EmbeddedElectricitySnapshot | undefined {
+  const utility = normalizeReportingUtility(input.utility);
+  if (utility !== "PW" && utility !== "SS") return undefined;
+  const base: EmbeddedElectricitySnapshot = {
+    status: "REVIEW", rateId: value(input.rate?.id), effectiveDate: value(input.rate?.effectiveDate),
+    ratePerUnit: null, amount: null, electricityQuantity: null,
+    electricityRate: null, periodsPerYear: null, annualUtilityUnits: null,
+  };
+  const review = (issue: string): EmbeddedElectricitySnapshot => ({ ...base, issue });
+  const none = (): EmbeddedElectricitySnapshot => ({ ...base, status: "NOT_APPLICABLE", ratePerUnit: 0, amount: 0 });
+  const classCode = classForRateKey(input.rateKey);
+  if (classCode === "E" || input.originalCharge === 0) return none();
+  if (classCode === "UNKNOWN") return review("No supported finalized rate class for embedded electricity.");
+  if (!input.rate || label(input.rate.status) !== "FINAL" || !base.rateId || !/^\d{4}-\d{2}-\d{2}$/.test(base.effectiveDate)) {
+    return review("Missing identified FINAL 3556 for embedded electricity.");
+  }
+  const record = (raw: unknown): AnyRow => raw && typeof raw === "object" && !Array.isArray(raw) ? raw as AnyRow : {};
+  // Final 3556 worksheets also store decimal prices such as ".079677...".
+  // Accept that notation here without altering the existing split parser.
+  const worksheetNumber = (raw: unknown) => finiteAmount(typeof raw === "string"
+    ? raw.replace(/[$,\s]/g, "").replace(/^(-?)\./, (_, sign) => `${sign}0.`)
+    : raw);
+  const calculated = record(input.rate.calculatedRates);
+  const rateField = { A: "a3OtherUtilityCost", B: "b6OtherUtilityCost", C: "c5OtherUtilityCost", D: "d12OtherUtilityCost" }[classCode];
+  const finalizedOtherCost = finiteAmount(calculated[rateField]);
+  if (finalizedOtherCost === null || finalizedOtherCost < 0) return review("Missing or invalid finalized Other Utility Cost rate.");
+  const worksheet = record(input.rate.otherUtilityWorksheet);
+  const quantities = record(worksheet.part1Quantities);
+  const rates = record(worksheet.part2Rates);
+  if (finalizedOtherCost === 0 && !value(quantities.electricity) && !value(rates.electricity)) return none();
+  if (!input.rate.otherUtilityWorksheet) return review("Missing FINAL Other Utility Cost worksheet.");
+  if (!Object.hasOwn(quantities, "electricity") || !Object.hasOwn(rates, "electricity")) return review("Missing electricity fields on FINAL Other Utility Cost worksheet.");
+  const qty = value(quantities.electricity) ? worksheetNumber(quantities.electricity) : 0;
+  const price = value(rates.electricity) ? worksheetNumber(rates.electricity) : 0;
+  if (qty === null || price === null || qty < 0 || price < 0) return review("Invalid electricity quantity or rate on FINAL Other Utility Cost worksheet.");
+  if ((qty > 0 && !value(rates.electricity)) || (price > 0 && !value(quantities.electricity))) return review("Incomplete electricity quantity/rate on FINAL Other Utility Cost worksheet.");
+  if (qty === 0 || price === 0) return none();
+  const periods = worksheetNumber(worksheet.periodsPerYear);
+  const units = worksheetNumber(worksheet.part3Units);
+  if (periods === null || units === null || periods <= 0 || units <= 0) return review("Invalid annualization or utility units on FINAL Other Utility Cost worksheet.");
+  if (label(input.rate.uom) !== "KGAL" || label(input.consumptionUM) !== "KGAL") return review("Embedded electricity requires matching billed and FINAL 3556 KGAL units.");
+  const perUnit = qty * price * periods / units;
+  const otherQuantities = record(worksheet.part2OtherQty);
+  let worksheetCost = 0;
+  for (const key of ["water", "wastewater", "naturalGas", "electricity", "otherE", "otherF"]) {
+    const sourceQuantity = (key === "otherE" || key === "otherF" ? otherQuantities : quantities)[key];
+    const q = value(sourceQuantity) ? worksheetNumber(sourceQuantity) : 0;
+    const p = value(rates[key]) ? worksheetNumber(rates[key]) : 0;
+    if (q === null || p === null || q < 0 || p < 0) return review("Invalid cost on FINAL Other Utility Cost worksheet.");
+    worksheetCost += q * p;
+  }
+  const calculatedOtherCost = worksheetCost * periods / units;
+  if (!Number.isFinite(perUnit) || !Number.isFinite(calculatedOtherCost) ||
+      Math.abs(calculatedOtherCost - finalizedOtherCost) > Math.max(1e-9, finalizedOtherCost * 1e-8)) {
+    return review("Other Utility Cost worksheet does not reconcile to the finalized rate.");
+  }
+  if (!Number.isFinite(input.consumption) || input.originalCharge === null || !Number.isFinite(input.originalCharge)) return review("Missing original billed consumption or charge.");
+  const amount = money(cents(input.consumption * perUnit));
+  if (!Number.isFinite(amount) || (amount !== 0 && Math.sign(amount) !== Math.sign(input.originalCharge)) || Math.abs(cents(amount)) > Math.abs(cents(input.originalCharge))) {
+    return review("Embedded electricity cannot be reconciled to the original billed charge.");
+  }
+  return { ...base, status: "READY", ratePerUnit: perUnit, amount,
+    electricityQuantity: qty, electricityRate: price, periodsPerYear: periods, annualUtilityUnits: units };
 }
 
 /** Exact supported business labels, NOT a fallback to all Distribution O&M. */

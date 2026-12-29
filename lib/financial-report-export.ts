@@ -6,6 +6,12 @@ const fmt = (n: number) => new Intl.NumberFormat("en-US", { style: "currency", c
 const cents = (n: number) => Math.round(n * 100);
 const money = (n: number) => Number((n / 100).toFixed(2));
 
+function embeddedElectricitySource(row: ReportEntry): string | null {
+  const source = row.embeddedElectricity;
+  if (!source) return null;
+  return `${source.rateId} (${source.effectiveDate}) / Other Utility Cost: Electricity / ${source.electricityQuantity} kWh × ${source.electricityRate} × ${source.periodsPerYear} / ${source.annualUtilityUnits} KGAL = ${source.ratePerUnit} per KGAL; billed ${row.allocatedConsumption} KGAL`;
+}
+
 /** Export presentation only. Does not recalculate any customer billing charges. */
 export function financialExportHeaders(kind: ReportKind): string[] {
   return kind === "RCBL"
@@ -19,9 +25,9 @@ export function financialExportRowValues(row: ReportEntry, kind: ReportKind): Ex
   const componentText = (row.componentBreakdown ?? [])
     .map(part => `${part.component}: ${fmt(part.amount)} (${part.classificationStatus}; code ${part.mappingStatus})`)
     .join("; ") || "—";
-  const sourceText = row.sourceCostRows
+  const sourceText = embeddedElectricitySource(row) ?? (row.sourceCostRows
     .map(source => `${source.section}:${source.key} / ${source.account || "(no account)"} / ${fmt(source.amount)} / ${source.classificationStatus}`)
-    .join("; ") || "—";
+    .join("; ") || "-");
   return kind === "RCBL"
     ? [row.customerId, row.customerName, row.componentLabel, row.component === "OTHER" ? "ALL" : row.utilityGroup, componentText, row.classificationStatus, row.rateId, row.rateEffectiveDate, row.amount]
     : kind === "EEIC_SHORT"
@@ -84,6 +90,7 @@ export function buildFinancialExportTable({report, kind, customerId = "", custom
     ] : undefined,
     notes: [
       "Source: existing billed customer amounts + effective FINAL 3556; original amounts unchanged.",
+      ...(kind !== "RCBL" && rows.some(row => row.embeddedElectricity) ? ["EEIC only: direct electricity expense embedded in the FINAL water/sewage Other Utility Cost worksheet is reclassified to Electricity; line losses, overhead, separate pumping allocations, and billed totals are unchanged."] : []),
       "PROVISIONAL classifications and EEIC/Object Class values require Government/Finance review; they are not approved accounting values.",
       ...scopeNotes,
       `Customer billed total: ${fmt(customerTotal)}. Reported rows total: ${fmt(reportTotal)}.`,
@@ -102,6 +109,7 @@ export function buildFamiliarFinancialTable(selection: FinancialExportSelection 
   const reportComponent = (entry: ReportEntry): string =>
     entry.component === "SRM_LABOR" || entry.component === "SRM_MATERIALS" ? "SRM" : entry.componentLabel;
   const description = (entry: ReportEntry): string => {
+    if (entry.embeddedElectricity) return `Electricity embedded in ${entry.utility === "PW" ? "water" : "sewage"} 3556 rate`;
     switch (entry.allocationSource) {
       case "PW_PUMPING": return "Electricity for produced-water pumping";
       case "SS_PUMPING": return "Electricity for sewage pumping";
@@ -113,6 +121,7 @@ export function buildFamiliarFinancialTable(selection: FinancialExportSelection 
     }
   };
   const costCategory = (entry: ReportEntry): string => {
+    if (entry.embeddedElectricity) return "EEIC reclassification";
     if (entry.component === "UNCLASSIFIED") return "Review required";
     if (entry.component === "SRM_LABOR" || entry.component === "SRM_MATERIALS") return "SRM";
     if (entry.component === "REM" || entry.component === "CUBE") return "O&M";
@@ -207,7 +216,7 @@ export function buildFamiliarFinancialTable(selection: FinancialExportSelection 
     let customerName = "";
     for (const [code, lines] of codes) {
       customerName = lines[0].customerName;
-      for (const entry of lines) rows.push([id, entry.customerName, code, reportComponent(entry), entry.utility, description(entry), costCategory(entry), facilityOps(entry), entry.utilityGroup, entry.facilityNumber, entry.allocationSource, entry.sourceCostRows.map(row => `${row.section}:${row.key} ${row.account}`).join("; ") || "-", entry.mappingStatus, entry.amount]);
+      for (const entry of lines) rows.push([id, entry.customerName, code, reportComponent(entry), entry.utility, description(entry), costCategory(entry), facilityOps(entry), entry.utilityGroup, entry.facilityNumber, entry.allocationSource, embeddedElectricitySource(entry) ?? (entry.sourceCostRows.map(row => `${row.section}:${row.key} ${row.account}`).join("; ") || "-"), entry.mappingStatus, entry.amount]);
       const subtotalCents = lines.reduce((sum, entry) => sum + cents(entry.amount), 0);
       customerCents += subtotalCents;
       rows.push([id, lines[0].customerName, code, "EEIC subtotal", "-", "-", "-", "-", "-", "-", "-", "-", "-", money(subtotalCents)]);

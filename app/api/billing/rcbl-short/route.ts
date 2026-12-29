@@ -44,7 +44,7 @@ import {
   unresolvedOfficialCustomerBillingIssues,
 } from "@/lib/rcbl-billing-integrity";
 import { splitReimbursementCharge } from "@/lib/utility-reimbursement";
-import { compute3556ReportingSplit } from "@/lib/3556-reporting";
+import { compute3556EmbeddedElectricity, compute3556ReportingSplit } from "@/lib/3556-reporting";
 import { resolveAccountingCrosswalkFromScannedRecords } from "@/lib/reporting-crosswalk";
 import { fingerprint3556, mappingPK } from "@/lib/reporting-classification";
 
@@ -1133,6 +1133,14 @@ export async function GET(
           originalCharge: customerChargeAmount,
           classifications: sourceMatches ? mapping?.Assignments : undefined,
         });
+        const embeddedElectricity = compute3556EmbeddedElectricity({
+          rate: rateRecord,
+          rateKey: rateSelection.rateKey,
+          utility: allocation.UtilityType,
+          consumption,
+          consumptionUM: allocation.ConsumptionUM,
+          originalCharge: customerChargeAmount,
+        });
         if (mapping && !sourceMatches && reportingSplit.status === "READY") {
           reportingSplit.status = "REVIEW";
           reportingSplit.issues.push("3556 reporting classifications are stale; revalidate the worksheet mapping.");
@@ -1246,10 +1254,14 @@ export async function GET(
 
           calculatedAmount,
           reportingSplit,
+          // EEIC-only evidence, frozen with the issued billing line. The
+          // original RCBL amounts and 3556 component split are not modified.
+          ...(embeddedElectricity ? { embeddedElectricity } : {}),
           // Freeze candidate accounting codes alongside the issued breakdown.
           // PROVISIONAL / PENDING / DISPUTED statuses are not approval.
           reportingCodes: Object.fromEntries(
-            [reportingSplit.utility, ...Object.keys(reportingSplit.components)]
+            [reportingSplit.utility, ...Object.keys(reportingSplit.components),
+              ...(embeddedElectricity?.status === "READY" && embeddedElectricity.amount !== 0 ? ["EL"] : [])]
               .filter((component): component is string => Boolean(component))
               .map((component) => [component, accountingCrosswalk.codes[component as keyof typeof accountingCrosswalk.codes] ?? null]),
           ),
@@ -2326,6 +2338,8 @@ function reportingSplitsMatch(left: Item, right: Item): boolean {
       lines: (c.lines ?? []).map((l: Item) => ({
         id: l.reconciliationId,
         split: l.reportingSplit ?? null,
+        embeddedElectricity: l.embeddedElectricity ?? null,
+        reportingCodes: l.reportingCodes ?? null,
       })),
     })),
   );
