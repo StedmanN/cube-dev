@@ -1,14 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { createLocalDynamoClient } from "../lib/dynamodb-local.mjs";
+import { loadLocalDynamoEndpoint } from "./local-dynamodb-config.mjs";
 
 const TableName = "p72-CUBE-RBAC";
 const stateKey = { PK: "STATE", SK: "ACCESS" };
-const client = new DynamoDBClient({
-  endpoint: "http://127.0.0.1:8000",
-  region: "local",
-  credentials: { accessKeyId: "DUMMYLOCALACCESSKEY", secretAccessKey: "DUMMYLOCALSECRETKEY" },
-});
+const client = createLocalDynamoClient(loadLocalDynamoEndpoint());
 const db = DynamoDBDocumentClient.from(client, { marshallOptions: { removeUndefinedValues: true } });
 const validHash = hash => typeof hash === "string" && /^scrypt\$131072\$8\$1\$[a-f0-9]{32}\$[a-f0-9]{128}$/.test(hash);
 

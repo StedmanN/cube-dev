@@ -71,7 +71,7 @@ fingerprints protected records in the affected periods and the control table,
 checks February as a legacy comparison, and verifies no obsolete audited rows
 remain. Protected rows are captured while reading cleanup pages to avoid an
 additional full-history scan. This
-maintenance script is permanently restricted to DynamoDB Local at 127.0.0.1:8000.
+maintenance script uses the [validated DynamoDB Local endpoint](../README.md#running-it).
 Deletion is irreversible without a backup. Audit metadata remains available but
 removed versions' full source records can no longer be reconstructed from it.
 

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, QueryCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { retainRealPropertySnapshots } from "../lib/real-property-retention.ts";
+import { createLocalDynamoClient } from "../lib/dynamodb-local.mjs";
+import { loadLocalDynamoEndpoint } from "./local-dynamodb-config.mjs";
 
 const args = process.argv.slice(2);
 if (
@@ -13,21 +14,7 @@ if (
 ) {
   throw Error("Usage: node scripts/real-property-retention.mjs BILLING_PERIOD_ID|--all [--apply]");
 }
-const client = new DynamoDBClient({
-  endpoint: "http://127.0.0.1:8000",
-  region: "local",
-  credentials: { accessKeyId: "DUMMYLOCALACCESSKEY", secretAccessKey: "DUMMYLOCALSECRETKEY" },
-  maxAttempts: 1,
-});
-client.middlewareStack.add(
-  (next) => async (args) => {
-    const r = args.request;
-    if (r.protocol !== "http:" || r.hostname !== "127.0.0.1" || r.port !== 8000)
-      throw Error("Local only");
-    return next(args);
-  },
-  { name: "retentionLocalOnly", step: "finalizeRequest", priority: "high" },
-);
+const client = createLocalDynamoClient(loadLocalDynamoEndpoint());
 const db = DynamoDBDocumentClient.from(client);
 const tables = {
   control: "p72-CUBE-3556",

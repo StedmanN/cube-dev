@@ -132,7 +132,7 @@ export function publicDynamoErrorResponse(
     status: 503,
     body: {
       error: name === "dynamodblocalunavailableerror"
-        ? "DynamoDB Local is unavailable at http://127.0.0.1:8000. Start it and try again. This TEST copy will not connect to AWS."
+        ? "DynamoDB Local is unavailable. Check that the configured server is running and reachable, then try again."
         : "DynamoDB is temporarily unavailable. No new billing version was activated. Please try again.",
       code: name === "dynamodblocalunavailableerror"
         ? "DYNAMODB_LOCAL_UNAVAILABLE"

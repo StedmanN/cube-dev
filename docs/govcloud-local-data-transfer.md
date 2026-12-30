@@ -2,7 +2,7 @@
 
 This process keeps the CUBE application permanently connected to DynamoDB
 Local. A standalone export utility performs the authorized, read-only GovCloud
-work; a separate importer can connect only to `http://127.0.0.1:8000`.
+work. A separate importer uses the [validated DynamoDB Local endpoint](../README.md#running-it).
 
 No command in this document has been run as part of preparing these scripts.
 
@@ -94,7 +94,7 @@ node .\scripts\recreate-local-meter-mappings-table.mjs --apply --confirm-no-writ
 
 Stop the test application and every other local DynamoDB writer before running
 the command; the confirmation flag is required to acknowledge that condition.
-The repair utility is hard-locked to `http://127.0.0.1:8000`, uses dummy
+The repair utility uses the configured DynamoDB Local endpoint and dummy
 credentials, and permits operations only on `p72-CUBE-METER-MAPPINGS`. Before
 deletion, it performs a consistent `Select: COUNT` scan and refuses to proceed
 if any item exists. It then deletes and recreates only that table from the
@@ -168,9 +168,9 @@ node scripts/import-local-dynamodb.mjs --import `
   --source .cube-data/cube-fy2026-feb-source
 ```
 
-The importer has a literal `127.0.0.1:8000` endpoint, alphanumeric dummy
-credentials, one SDK attempt, and a final-request loopback guard. It cannot use
-an AWS profile or credential chain. It batch-writes at most 25 raw items and
+The importer uses the configured DynamoDB Local endpoint, alphanumeric dummy
+credentials, one SDK attempt, and a final-request destination guard. It
+batch-writes at most 25 raw items and
 verifies each local table's final count.
 
 The import is not globally transactional across tables. If the local process is

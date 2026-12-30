@@ -352,6 +352,7 @@ async function startApplication() {
   const output = [];
   const childEnv = {
     ...process.env,
+    DYNAMODB_ENDPOINT: ENDPOINT,
     CUBE_RP_INTEGRATION_TEST_NAMESPACE: namespace,
     NEXT_TELEMETRY_DISABLED: "1",
   };

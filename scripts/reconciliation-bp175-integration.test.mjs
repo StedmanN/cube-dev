@@ -445,6 +445,7 @@ try {
       cwd: new URL("..", import.meta.url).pathname.replace(/^\/(.:)/, "$1"),
       env: {
         ...process.env,
+        DYNAMODB_ENDPOINT: endpoint,
         CUBE_LOCAL_INTEGRATION_TEST_MODE: "1",
         CUBE_RP_INTEGRATION_TEST_NAMESPACE: namespace,
         CUBE_RECONCILIATION_INTEGRATION_TEST_NAMESPACE: namespace,

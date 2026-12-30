@@ -16,7 +16,7 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   // Permit this development server to serve Next.js assets through the tunnel.
-  allowedDevOrigins: ["dev-cube.scn1993.com"],
+  allowedDevOrigins: ["dev-cube.scn1993.com", "3001.code.scn1993.com"],
   output: "standalone",
   experimental: {
     // Avoid restoring Turbopack state that can panic while compiling the sign-in page.

@@ -1,7 +1,6 @@
 import {
   CreateTableCommand,
   DescribeTableCommand,
-  DynamoDBClient,
 } from "@aws-sdk/client-dynamodb";
 import { randomUUID } from "node:crypto";
 import { promptDevPasswordHash } from "../dev-only/scripts/hash-password.mjs";
@@ -10,9 +9,11 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { LOCAL_AUDIT_TABLE_DEFINITION, LOCAL_RBAC_TABLE_DEFINITION, TABLE_DEFINITIONS } from "./dynamodb-local-table-definitions.mjs";
 
-const LOCAL_ENDPOINT = "http://127.0.0.1:8000";
-const LOCAL_HOST = "127.0.0.1";
-const LOCAL_PORT = 8000;
+import { createLocalDynamoClient } from "../lib/dynamodb-local.mjs";
+import { loadLocalDynamoEndpoint } from "./local-dynamodb-config.mjs";
+
+const LOCAL_ENDPOINT = loadLocalDynamoEndpoint();
+const localAddress = new URL(LOCAL_ENDPOINT);
 const APPLY_FLAG = "--apply";
 
 function schemaSummary(definition) {
@@ -97,7 +98,7 @@ function validateExistingTable(definition, actual) {
 
 async function assertLocalPortAvailable() {
   await new Promise((resolve, reject) => {
-    const socket = createConnection({ host: LOCAL_HOST, port: LOCAL_PORT });
+    const socket = createConnection({ host: localAddress.hostname, port: Number(localAddress.port) });
     const fail = (cause) => {
       socket.destroy();
       reject(
@@ -115,40 +116,6 @@ async function assertLocalPortAvailable() {
       resolve();
     });
   });
-}
-
-function localClient() {
-  const client = new DynamoDBClient({
-    endpoint: LOCAL_ENDPOINT,
-    region: "local",
-    credentials: {
-      // DynamoDB Local accepts dummy credentials, but its access-key ID must
-      // contain only ASCII letters and digits.
-      accessKeyId: "DUMMYLOCALACCESSKEY",
-      secretAccessKey: "DUMMYLOCALSECRETKEY",
-    },
-    maxAttempts: 1,
-  });
-
-  client.middlewareStack.add(
-    (next) => async (args) => {
-      const { protocol, hostname, port } = args.request;
-      if (protocol !== "http:" || hostname !== LOCAL_HOST || port !== LOCAL_PORT) {
-        throw new Error(
-          `Blocked unsafe DynamoDB request to ${protocol}//${hostname}:${port}. ` +
-            `Only ${LOCAL_ENDPOINT} is allowed.`,
-        );
-      }
-      return next(args);
-    },
-    {
-      name: "createTablesLocalHttpGuard",
-      step: "finalizeRequest",
-      priority: "high",
-    },
-  );
-
-  return client;
 }
 
 async function describeIfPresent(client, TableName) {
@@ -214,7 +181,7 @@ async function main() {
   }
 
   await assertLocalPortAvailable();
-  const client = localClient();
+  const client = createLocalDynamoClient(LOCAL_ENDPOINT);
   let created = 0;
   let existing = 0;
 

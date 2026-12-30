@@ -2,16 +2,17 @@ import {
   CreateTableCommand,
   DeleteTableCommand,
   DescribeTableCommand,
-  DynamoDBClient,
   ScanCommand,
 } from "@aws-sdk/client-dynamodb";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { TABLE_DEFINITIONS } from "./dynamodb-local-table-definitions.mjs";
 
-const LOCAL_ENDPOINT = "http://127.0.0.1:8000";
-const LOCAL_HOST = "127.0.0.1";
-const LOCAL_PORT = 8000;
+import { createLocalDynamoClient } from "../lib/dynamodb-local.mjs";
+import { loadLocalDynamoEndpoint } from "./local-dynamodb-config.mjs";
+
+const LOCAL_ENDPOINT = loadLocalDynamoEndpoint();
+const localAddress = new URL(LOCAL_ENDPOINT);
 const TARGET_TABLE = "p72-CUBE-METER-MAPPINGS";
 const APPLY_FLAG = "--apply";
 const NO_WRITERS_FLAG = "--confirm-no-writers";
@@ -70,7 +71,7 @@ function assertTargetDefinition() {
 
 async function assertLocalPortAvailable() {
   await new Promise((resolve, reject) => {
-    const socket = createConnection({ host: LOCAL_HOST, port: LOCAL_PORT });
+    const socket = createConnection({ host: localAddress.hostname, port: Number(localAddress.port) });
     const fail = (cause) => {
       socket.destroy();
       reject(
@@ -92,15 +93,7 @@ async function assertLocalPortAvailable() {
 }
 
 function localClient() {
-  const client = new DynamoDBClient({
-    endpoint: LOCAL_ENDPOINT,
-    region: "local",
-    credentials: {
-      accessKeyId: "DUMMYLOCALACCESSKEY",
-      secretAccessKey: "DUMMYLOCALSECRETKEY",
-    },
-    maxAttempts: 1,
-  });
+  const client = createLocalDynamoClient(LOCAL_ENDPOINT);
 
   client.middlewareStack.add(
     (next, context) => async (args) => {
@@ -118,28 +111,6 @@ function localClient() {
     {
       name: "meterMappingsSingleTableGuard",
       step: "initialize",
-      priority: "high",
-    },
-  );
-
-  client.middlewareStack.add(
-    (next) => async (args) => {
-      const { protocol, hostname, port } = args.request;
-      if (
-        protocol !== "http:" ||
-        hostname !== LOCAL_HOST ||
-        Number(port) !== LOCAL_PORT
-      ) {
-        throw new Error(
-          `Blocked unsafe DynamoDB destination ${protocol}//${hostname}:${port ?? ""}. ` +
-            `Only ${LOCAL_ENDPOINT} is allowed.`,
-        );
-      }
-      return next(args);
-    },
-    {
-      name: "meterMappingsLoopbackGuard",
-      step: "finalizeRequest",
       priority: "high",
     },
   );

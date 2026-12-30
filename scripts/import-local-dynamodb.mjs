@@ -1,7 +1,6 @@
 import {
   BatchWriteItemCommand,
   DescribeTableCommand,
-  DynamoDBClient,
   ScanCommand,
 } from "@aws-sdk/client-dynamodb";
 import { createHash } from "node:crypto";
@@ -11,9 +10,10 @@ import { resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { TABLE_NAMES } from "./dynamodb-local-table-definitions.mjs";
 
-const LOCAL_ENDPOINT = "http://127.0.0.1:8000";
-const LOCAL_HOST = "127.0.0.1";
-const LOCAL_PORT = 8000;
+import { createLocalDynamoClient } from "../lib/dynamodb-local.mjs";
+import { loadLocalDynamoEndpoint } from "./local-dynamodb-config.mjs";
+
+const LOCAL_ENDPOINT = loadLocalDynamoEndpoint();
 const EXCLUDED_BILLING_PERIOD_ID = "175";
 const REQUIRED_METER_READING_PERIODS = [163, 172, 173, 174, 175];
 const EXCLUDED_PERIOD_TABLES = new Set([
@@ -36,34 +36,6 @@ function safeSourceDirectory() {
     throw new Error(`Import source must remain inside ${dataRoot}.`);
   }
   return source;
-}
-
-function localClient() {
-  const client = new DynamoDBClient({
-    endpoint: LOCAL_ENDPOINT,
-    region: "local",
-    credentials: {
-      accessKeyId: "DUMMYLOCALACCESSKEY",
-      secretAccessKey: "DUMMYLOCALSECRETKEY",
-    },
-    maxAttempts: 1,
-  });
-
-  client.middlewareStack.add(
-    (next) => async (args) => {
-      const { protocol, hostname, port } = args.request;
-      if (protocol !== "http:" || hostname !== LOCAL_HOST || port !== LOCAL_PORT) {
-        throw new Error(
-          `Blocked unsafe import destination ${protocol}//${hostname}:${port}. ` +
-            `Only ${LOCAL_ENDPOINT} is allowed.`,
-        );
-      }
-      return next(args);
-    },
-    { name: "localImportHttpGuard", step: "finalizeRequest", priority: "high" },
-  );
-
-  return client;
 }
 
 async function forEachItem(filePath, callback) {
@@ -292,7 +264,7 @@ async function main() {
 
   if (!process.argv.includes("--import")) return;
 
-  const client = localClient();
+  const client = createLocalDynamoClient(LOCAL_ENDPOINT);
   try {
     // Complete every schema and emptiness check before the first local write.
     for (const table of manifest.tables) {

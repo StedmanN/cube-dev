@@ -1,7 +1,6 @@
 # CUBE TEST copy (local-only)
 
-This checkout is safety-locked to DynamoDB Local at
-`http://127.0.0.1:8000`. It must never be used to connect to AWS or GovCloud.
+This checkout uses DynamoDB Local on this computer or, in development, on Zeus.
 
 ## What is wired up
 
@@ -9,13 +8,21 @@ This checkout is safety-locked to DynamoDB Local at
 | --- | --- |
 | Authentication | Forced local session; Cognito values are ignored and replaced with loopback-only placeholders |
 | Styling | Tailwind v4 with shadcn/ui in `components/ui` |
-| Data | DynamoDB document client fixed to `http://127.0.0.1:8000` with dummy credentials |
+| Data | DynamoDB Local on an allowlisted endpoint with dummy credentials |
 | Models | No Bedrock client or model call exists in this copy |
 | Credentials | Hard-coded dummy DynamoDB credentials; shell AWS credentials and profiles are ignored |
 
 ## Running it
 
-Start DynamoDB Local separately on port 8000, then run:
+Start DynamoDB Local on port 8000. Development defaults to
+`http://127.0.0.1:8000`. To use Zeus, set this value in `.env.local`:
+
+```dotenv
+DYNAMODB_ENDPOINT=http://192.168.1.250:8000
+```
+
+The local database maintenance scripts use the same setting. Restart the
+development server after changing the endpoint.
 
 ```bash
 npm install
@@ -29,7 +36,7 @@ performed by these steps.
 AWS Secrets Manager. If DynamoDB Local is stopped or unreachable, data operations
 fail with a local-unavailable error; there is no AWS endpoint fallback.
 
-For an optimized local build:
+Optimized builds always use DynamoDB Local on this computer:
 
 ```bash
 npm run build
@@ -38,16 +45,15 @@ npm start
 
 ## Isolation controls
 
-- `lib/dynamo.ts` uses a literal loopback endpoint, literal dummy credentials, one
-  request attempt, and a request middleware guard that rejects any other host/port.
+- `lib/dynamodb-local.mjs` validates the two supported URLs, supplies fixed
+  dummy credentials, and checks the selected destination before each request.
+  The client makes one attempt per request.
 - `lib/auth-mode.ts` always selects local auth, including optimized builds.
 - `lib/auth.ts` ignores Cognito environment variables and has no reachable AWS URL.
 - `scripts/load-env.sh` exits without invoking the AWS CLI.
 - The standalone RCBL integration script is also fixed to DynamoDB Local.
 
-Do not replace these literals with environment-driven AWS values in this test copy.
-
-Run the offline source guard at any time with:
+Run the offline isolation checks with:
 
 ```bash
 npm run verify:isolation
