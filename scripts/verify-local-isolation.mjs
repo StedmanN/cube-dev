@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { extname, relative } from "node:path";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { extname, join, relative } from "node:path";
+import { ListTablesCommand } from "@aws-sdk/client-dynamodb";
+import { createLocalDynamoClient, resolveLocalDynamoEndpoint } from "../lib/dynamodb-local.mjs";
 
 const root = new URL("../", import.meta.url);
 const sourceExtensions = new Set([".ts", ".tsx", ".js", ".mjs", ".sh"]);
@@ -22,15 +26,115 @@ function sourceFiles(directory = new URL("./", root)) {
 }
 
 const dynamo = read("lib/dynamo.ts");
-assert.match(dynamo, /endpoint:\s*DYNAMODB_LOCAL_ENDPOINT/);
-assert.match(dynamo, /DYNAMODB_LOCAL_ENDPOINT\s*=\s*"http:\/\/127\.0\.0\.1:8000"/);
-assert.match(dynamo, /accessKeyId:\s*"DUMMYLOCALACCESSKEY"/);
-assert.match(dynamo, /secretAccessKey:\s*"DUMMYLOCALSECRETKEY"/);
-assert.match(dynamo, /maxAttempts:\s*1/);
-assert.doesNotMatch(dynamo, /process\.env/);
+assert.match(dynamo, /resolveLocalDynamoEndpoint\(\{\s*NODE_ENV:\s*process\.env\.NODE_ENV,\s*DYNAMODB_ENDPOINT:\s*process\.env\.DYNAMODB_ENDPOINT/);
+assert.match(dynamo, /createLocalDynamoClient\(DYNAMODB_LOCAL_ENDPOINT\)/);
+assert.match(dynamo, /Blocked integration-test access to non-disposable table/);
 assert.match(dynamo, /DynamoDBLocalUnavailableError/);
 assert.match(dynamo, /will not fall back to AWS/);
-assert.match(dynamo, /step:\s*"finalizeRequest"/);
+
+const loopback = "http://127.0.0.1:8000";
+const zeus = "http://192.168.1.250:8000";
+const development = { NODE_ENV: "development" };
+assert.equal(resolveLocalDynamoEndpoint(development), loopback);
+for (const endpoint of [loopback, zeus]) {
+  assert.equal(
+    resolveLocalDynamoEndpoint({ ...development, DYNAMODB_ENDPOINT: endpoint }),
+    endpoint,
+  );
+}
+for (const mode of [undefined, "production", "test"]) {
+  assert.equal(
+    resolveLocalDynamoEndpoint({ NODE_ENV: mode, AUTH_MODE: "local", DYNAMODB_ENDPOINT: zeus }),
+    loopback,
+  );
+}
+for (const endpoint of [
+  "", "not a URL", "https://dynamodb.us-gov-west-1.amazonaws.com",
+  "https://192.168.1.250:8000", "http://192.168.1.251:8000",
+  "http://192.168.1.250:8001", "http://localhost:8000", "http://127.1:8000",
+  "http://user@127.0.0.1:8000", `${zeus}/`, `${zeus}/admin`,
+  `${zeus}?x=1`, `${zeus}#fragment`, ` ${zeus}`,
+]) {
+  assert.throws(
+    () => resolveLocalDynamoEndpoint({ ...development, DYNAMODB_ENDPOINT: endpoint }),
+    /Invalid DYNAMODB_ENDPOINT/,
+  );
+  assert.throws(() => createLocalDynamoClient(endpoint), /Invalid DYNAMODB_ENDPOINT/);
+}
+
+for (const endpoint of [loopback, zeus]) {
+  const client = createLocalDynamoClient(endpoint);
+  const originalEndpoint = client.config.endpoint;
+  const { hostname } = new URL(endpoint);
+  const alternateHost = new URL(endpoint === loopback ? zeus : loopback).hostname;
+  const requests = [];
+  // Exercise the SDK and middleware without opening a network connection.
+  client.config.requestHandler.handle = async (request) => {
+    requests.push(request);
+    return { response: { statusCode: 200, headers: {}, body: Buffer.from("{}") } };
+  };
+  try {
+    assert.equal(await client.config.region(), "local");
+    assert.equal(await client.config.maxAttempts(), 1);
+    await client.send(new ListTablesCommand({}));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].protocol, "http:");
+    assert.equal(requests[0].hostname, hostname);
+    assert.equal(requests[0].port, 8000);
+    assert.match(requests[0].headers.authorization, /Credential=DUMMYLOCALACCESSKEY\//);
+    assert.equal((await client.config.credentials()).secretAccessKey, "DUMMYLOCALSECRETKEY");
+
+    client.config.endpoint = undefined;
+    await assert.rejects(client.send(new ListTablesCommand({})), /Blocked unsafe DynamoDB request/);
+    client.config.endpoint = async () => ({ ...await originalEndpoint(), hostname: alternateHost });
+    await assert.rejects(client.send(new ListTablesCommand({})), /Blocked unsafe DynamoDB request/);
+    client.config.endpoint = originalEndpoint;
+    client.middlewareStack.add(
+      (next) => (args) => {
+        args.request.hostname = alternateHost;
+        return next(args);
+      },
+      { name: "changeDynamoDestination", step: "build" },
+    );
+    await assert.rejects(client.send(new ListTablesCommand({})), /Blocked unsafe DynamoDB request/);
+    assert.equal(requests.length, 1);
+  } finally {
+    client.destroy();
+  }
+}
+
+const fixture = mkdtempSync(join(tmpdir(), "cube-dynamo-env-"));
+try {
+  const env = { ...process.env };
+  for (const name of ["NODE_ENV", "DYNAMODB_ENDPOINT", "__NEXT_PROCESSED_ENV", "NODE_OPTIONS"]) {
+    delete env[name];
+  }
+  const loadEndpoint = (overrides = {}) => spawnSync(
+    process.execPath,
+    [
+      "--input-type=module", "-e",
+      'import { loadLocalDynamoEndpoint } from "./scripts/local-dynamodb-config.mjs"; console.log(loadLocalDynamoEndpoint(process.argv[1]));',
+      fixture,
+    ],
+    { cwd: root, env: { ...env, ...overrides }, encoding: "utf8" },
+  );
+  writeFileSync(join(fixture, ".env.local"), `DYNAMODB_ENDPOINT=${zeus}\n`);
+  for (const [overrides, expected] of [
+    [{}, zeus],
+    [{ NODE_ENV: "production", AUTH_MODE: "local" }, loopback],
+    [{ DYNAMODB_ENDPOINT: loopback }, loopback],
+  ]) {
+    const result = loadEndpoint(overrides);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), expected);
+  }
+  writeFileSync(join(fixture, ".env.local"), "DYNAMODB_ENDPOINT=http://localhost:8000\n");
+  const invalid = loadEndpoint();
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Invalid DYNAMODB_ENDPOINT/);
+} finally {
+  rmSync(fixture, { recursive: true, force: true });
+}
 
 const dynamoError = read("lib/dynamo-error.ts");
 assert.match(dynamoError, /DYNAMODB_LOCAL_UNAVAILABLE/);
@@ -72,33 +176,26 @@ assert.doesNotMatch(
 );
 assert.match(govCloudExport, /govCloudReadOnlyExportGuard/);
 
-// The importer mentions the GovCloud endpoint only to authenticate the
-// manifest's provenance. Its sole client remains hard-locked to loopback.
-const localImport = read("scripts/import-local-dynamodb.mjs");
-assert.match(
-  localImport,
-  /LOCAL_ENDPOINT\s*=\s*"http:\/\/127\.0\.0\.1:8000"/,
-);
-assert.match(localImport, /accessKeyId:\s*"DUMMYLOCALACCESSKEY"/);
-assert.match(localImport, /secretAccessKey:\s*"DUMMYLOCALSECRETKEY"/);
-assert.match(localImport, /maxAttempts:\s*1/);
-assert.match(localImport, /localImportHttpGuard/);
-assert.doesNotMatch(localImport, /fromIni|AWS_PROFILE|process\.env\.AWS/);
+for (const name of [
+  "create-local-dynamodb-tables",
+  "import-local-dynamodb",
+  "migrate-local-dev-users",
+  "phase5-read-path-profile",
+  "real-property-retention",
+  "recreate-local-meter-mappings-table",
+]) {
+  const script = read(`scripts/${name}.mjs`);
+  assert.match(script, /createLocalDynamoClient\((?:LOCAL_ENDPOINT|loadLocalDynamoEndpoint\(\))\)/);
+  assert.match(script, /loadLocalDynamoEndpoint\(\)/);
+  assert.doesNotMatch(script, /new\s+DynamoDBClient|fromIni|AWS_PROFILE|process\.env\.AWS/);
+}
 
 const meterMappingsRepair = read("scripts/recreate-local-meter-mappings-table.mjs");
 assert.match(
   meterMappingsRepair,
-  /LOCAL_ENDPOINT\s*=\s*"http:\/\/127\.0\.0\.1:8000"/,
-);
-assert.match(
-  meterMappingsRepair,
   /TARGET_TABLE\s*=\s*"p72-CUBE-METER-MAPPINGS"/,
 );
-assert.match(meterMappingsRepair, /accessKeyId:\s*"DUMMYLOCALACCESSKEY"/);
-assert.match(meterMappingsRepair, /secretAccessKey:\s*"DUMMYLOCALSECRETKEY"/);
-assert.match(meterMappingsRepair, /maxAttempts:\s*1/);
 assert.match(meterMappingsRepair, /meterMappingsSingleTableGuard/);
-assert.match(meterMappingsRepair, /meterMappingsLoopbackGuard/);
 assert.match(meterMappingsRepair, /ConsistentRead:\s*true/);
 assert.match(meterMappingsRepair, /Select:\s*"COUNT"/);
 assert.doesNotMatch(

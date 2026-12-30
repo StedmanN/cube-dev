@@ -2,5 +2,5 @@
 set -euo pipefail
 
 echo "Refusing to load AWS Secrets Manager configuration: this TEST copy is local-only." >&2
-echo "Use the checked-in .env.example values; DynamoDB is fixed at http://127.0.0.1:8000." >&2
+echo "See .env.example for the supported DynamoDB Local endpoints." >&2
 exit 1

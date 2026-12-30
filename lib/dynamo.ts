@@ -1,40 +1,14 @@
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 
+import { createLocalDynamoClient, resolveLocalDynamoEndpoint } from "@/lib/dynamodb-local.mjs";
 import { REAL_PROPERTY_INTEGRATION_TEST_NAMESPACE } from "@/lib/real-property-tables";
 
-/**
- * TEST-COPY SAFETY BOUNDARY
- *
- * This checkout is intentionally locked to DynamoDB Local. These values must not
- * be read from the environment: an AWS profile, region, endpoint, or credential in
- * the invoking shell must never be able to redirect this client to AWS.
- */
-export const DYNAMODB_LOCAL_ENDPOINT = "http://127.0.0.1:8000";
-
-const localEndpoint = new URL(DYNAMODB_LOCAL_ENDPOINT);
-
-if (
-  localEndpoint.protocol !== "http:" ||
-  localEndpoint.hostname !== "127.0.0.1" ||
-  localEndpoint.port !== "8000"
-) {
-  throw new Error(
-    "Unsafe DynamoDB endpoint: this TEST copy may use only http://127.0.0.1:8000.",
-  );
-}
-
-const client = new DynamoDBClient({
-  endpoint: DYNAMODB_LOCAL_ENDPOINT,
-  region: "local",
-  credentials: {
-    accessKeyId: "DUMMYLOCALACCESSKEY",
-    secretAccessKey: "DUMMYLOCALSECRETKEY",
-  },
-  // Fail quickly and visibly if DynamoDB Local is not running. The SDK must not
-  // retry against, discover, or fall back to any AWS endpoint.
-  maxAttempts: 1,
+export const DYNAMODB_LOCAL_ENDPOINT = resolveLocalDynamoEndpoint({
+  NODE_ENV: process.env.NODE_ENV,
+  DYNAMODB_ENDPOINT: process.env.DYNAMODB_ENDPOINT,
 });
+
+const client = createLocalDynamoClient(DYNAMODB_LOCAL_ENDPOINT);
 
 const isolatedRpTestNamespace = REAL_PROPERTY_INTEGRATION_TEST_NAMESPACE ?? "";
 
@@ -69,23 +43,6 @@ client.middlewareStack.add(
         );
       }
     }
-    const endpointProvider = client.config.endpoint;
-    if (!endpointProvider) {
-      throw new Error(
-        "Blocked DynamoDB request without the required local endpoint provider.",
-      );
-    }
-    const endpoint = await endpointProvider();
-    if (
-      endpoint.protocol !== "http:" ||
-      endpoint.hostname !== "127.0.0.1" ||
-      endpoint.port !== 8000
-    ) {
-      throw new Error(
-        "Blocked unsafe DynamoDB request: this TEST copy may connect only to http://127.0.0.1:8000.",
-      );
-    }
-
     try {
       return await next(args);
     } catch (cause) {
@@ -108,34 +65,10 @@ client.middlewareStack.add(
   { name: "testCopyLocalDynamoOnly", step: "initialize" },
 );
 
-// Re-check the fully built HTTP request immediately before it leaves the SDK.
-// This also blocks endpoint-discovery or middleware changes from redirecting a
-// command after the client-level endpoint check above.
-client.middlewareStack.add(
-  (next) => async (args) => {
-    const request = args.request as {
-      protocol?: string;
-      hostname?: string;
-      port?: number;
-    };
-    if (
-      request.protocol !== "http:" ||
-      request.hostname !== "127.0.0.1" ||
-      request.port !== 8000
-    ) {
-      throw new Error(
-        "Blocked unsafe DynamoDB HTTP request: only http://127.0.0.1:8000 is allowed.",
-      );
-    }
-    return next(args);
-  },
-  { name: "testCopyLocalDynamoHttpGuard", step: "finalizeRequest", priority: "high" },
-);
-
 export class DynamoDbLocalUnavailableError extends Error {
   constructor(cause: unknown) {
     super(
-      "DynamoDB Local is unavailable at http://127.0.0.1:8000. Start DynamoDB Local and try again; this TEST copy will not fall back to AWS.",
+      `DynamoDB Local is unavailable at ${DYNAMODB_LOCAL_ENDPOINT}. Check that it is running and reachable, then try again. This TEST copy will not fall back to AWS.`,
       { cause },
     );
     this.name = "DynamoDBLocalUnavailableError";

@@ -1,4 +1,3 @@
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
   QueryCommand,
@@ -10,32 +9,11 @@ import {
   selectEffectiveFinal3556,
 } from "../lib/3556-reporting-breakdown.ts";
 
-const endpoint = "http://127.0.0.1:8000";
-const client = new DynamoDBClient({
-  endpoint,
-  region: "local",
-  credentials: {
-    accessKeyId: "DUMMYLOCALACCESSKEY",
-    secretAccessKey: "DUMMYLOCALSECRETKEY",
-  },
-  maxAttempts: 1,
-});
-const ddb = DynamoDBDocumentClient.from(client);
+import { createLocalDynamoClient } from "../lib/dynamodb-local.mjs";
+import { loadLocalDynamoEndpoint } from "./local-dynamodb-config.mjs";
 
-client.middlewareStack.add(
-  (next) => async (args) => {
-    const request = args.request;
-    if (
-      request?.protocol !== "http:" ||
-      request?.hostname !== "127.0.0.1" ||
-      request?.port !== 8000
-    ) {
-      throw new Error("Phase 5 profiling permits only DynamoDB Local at 127.0.0.1:8000.");
-    }
-    return next(args);
-  },
-  { name: "phase5LocalOnly", step: "finalizeRequest", priority: "high" },
-);
+const client = createLocalDynamoClient(loadLocalDynamoEndpoint());
+const ddb = DynamoDBDocumentClient.from(client);
 
 const tables = {
   reconciliation: "p72-CUBE-MONTHLY-RECONCILIATION",

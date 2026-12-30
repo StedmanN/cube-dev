@@ -4,12 +4,47 @@ out/
 build/
 dist/
 
+# Local environment settings, including Next.js mode-specific files.
 .env
-.env.local
-.env*.local
+.env.*
+!.env.example
 
-# Authorized production exports are sensitive local-only artifacts.
+# DynamoDB Local storage, SQLite journals and database snapshots.
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+/dynamodb-data/
+/dynamodb-local-data/
+
+# Keep private backups and exports in dedicated directories.
 .cube-data/
+/backups/
+/exports/
+/private-data/
+*.bak
+*.backup
+*.dump
+*.sql.gz
+
+# Local authentication, pending audit records and private credentials.
+.dev-auth/
+.audit-pending/
+.aws/
+.secrets/
+credentials
+credentials.json
+service-account*.json
+session-secret
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+id_rsa
+id_ed25519
 
 *.log
 npm-debug.log*
@@ -20,7 +55,4 @@ npm-debug.log*
 
 next-env.d.ts
 tsconfig.tsbuildinfo
-
-# Private dev login configuration
-.dev-auth/
 /.next-rp-integration-test/
