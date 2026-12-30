@@ -7,7 +7,7 @@ import { promptDevPasswordHash } from "../dev-only/scripts/hash-password.mjs";
 import { DynamoDBDocumentClient, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { LOCAL_AUDIT_TABLE_DEFINITION, LOCAL_RBAC_TABLE_DEFINITION, TABLE_DEFINITIONS } from "./dynamodb-local-table-definitions.mjs";
+import { LOCAL_AUDIT_TABLE_DEFINITION, LOCAL_RBAC_TABLE_DEFINITION, LOCAL_RCBL_MANIFEST, TABLE_DEFINITIONS } from "./dynamodb-local-table-definitions.mjs";
 
 import { createLocalDynamoClient } from "../lib/dynamodb-local.mjs";
 import { loadLocalDynamoEndpoint } from "./local-dynamodb-config.mjs";
@@ -162,11 +162,15 @@ async function main() {
   if (flag >= 0 && (!username || username.startsWith("--") || !process.argv.includes("--rbac-only") || !process.argv.includes(APPLY_FLAG))) {
     throw new Error("Use --rbac-only --apply --bootstrap-admin <new Dev username>.");
   }
-  const definitions = process.argv.includes("--audit-only")
+  const manifestOnly = process.argv.includes("--rcbl-manifest-only");
+  if (manifestOnly && (username || process.argv.includes("--audit-only") || process.argv.includes("--rbac-only"))) {
+    throw new Error("Use --rcbl-manifest-only independently.");
+  }
+  const definitions = manifestOnly ? [LOCAL_RCBL_MANIFEST] : process.argv.includes("--audit-only")
     ? [LOCAL_AUDIT_TABLE_DEFINITION]
         : process.argv.includes("--rbac-only")
       ? [LOCAL_RBAC_TABLE_DEFINITION, LOCAL_AUDIT_TABLE_DEFINITION]
-      : [...TABLE_DEFINITIONS, LOCAL_AUDIT_TABLE_DEFINITION, LOCAL_RBAC_TABLE_DEFINITION];
+      : [...TABLE_DEFINITIONS, LOCAL_AUDIT_TABLE_DEFINITION, LOCAL_RBAC_TABLE_DEFINITION, LOCAL_RCBL_MANIFEST];
   console.log(`CUBE DynamoDB Local schema (${definitions.length} tables):`);
   for (const definition of definitions) {
     console.log(`- ${schemaSummary(definition)}`);

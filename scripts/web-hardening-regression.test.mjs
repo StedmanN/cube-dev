@@ -226,6 +226,7 @@ test("Save Bill and Real Property reject cross-origin JSON before accessing stor
     "@/lib/dynamo": { ddb: { send: async () => { accessedStorage = true; } } },
     "@/lib/dynamo-error": {},
     "@/lib/rcbl-history": {},
+    "@/lib/rcbl-manifest.mjs": await import("../lib/rcbl-manifest.mjs"),
     "@/lib/rcbl-reconciliation-readiness": {},
     "@/lib/rcbl-billing-integrity": {},
     "@/lib/3556-reporting": {},

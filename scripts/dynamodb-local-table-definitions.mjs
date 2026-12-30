@@ -33,6 +33,8 @@ function table(TableName, primaryKey, secondaryIndexes = []) {
 export const LOCAL_RBAC_TABLE_DEFINITION = table("p72-CUBE-RBAC", [hash("PK", "S"), range("SK", "S")]);
 
 export const LOCAL_AUDIT_TABLE_DEFINITION = table("p72-CUBE-AUDIT", [hash("PK", "S"), range("SK", "S")]);
+// Derived local data. Keep this out of the source transfer table list.
+export const LOCAL_RCBL_MANIFEST = table("p72-CUBE-RCBL-SHORT-MANIFEST", [hash("id", "S")]);
 
 export const TABLE_DEFINITIONS = [
   table("p72-CUBE-CUSTOMERS", [hash("CustomerID", "S")]),

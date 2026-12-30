@@ -86,6 +86,11 @@ const ddb = DynamoDBDocumentClient.from(lowLevel, {
 const attribute = (AttributeName, AttributeType) => ({ AttributeName, AttributeType });
 const definitions = [
   {
+    TableName: tables.current + "-MANIFEST",
+    AttributeDefinitions: [attribute("id", "S")],
+    KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
+  },
+  {
     TableName: tables.current,
     AttributeDefinitions: [attribute("RCBLShortID", "S")],
     KeySchema: [{ AttributeName: "RCBLShortID", KeyType: "HASH" }],

@@ -3,9 +3,10 @@ import { savedCustomerExportData } from "@/lib/rcbl-saved-customer-export";
 import { buildCustomerBillPdfLines, buildCustomerBillExcelTable } from "@/lib/rcbl-customer-pdf";
 import { buildSimpleCustomerPdf } from "@/lib/customer-bill-pdf-engine";
 import { exportXlsx } from "@/lib/report-file-export";
-import { ScanCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { getAppSession } from "@/lib/app-session";
 import { ddb } from "@/lib/dynamo";
+import { currentManifestRows, legacyStatus } from "@/lib/rcbl-manifest.mjs";
 import {
   logDynamoError,
   publicDynamoErrorResponse,
@@ -73,7 +74,56 @@ function downloadable(data: string | Uint8Array, mime: string, name: string) {
     "X-Content-Type-Options": "nosniff",
   }});
 }
+// Only a published version can use the fast path. Legacy bills have no
+// pointer, and unactivated candidate rows must never establish availability.
+async function versionStatus(period: number) {
+  const read = async (id: string) => (await ddb.send(new GetCommand({
+    TableName: TABLE, Key: { RCBLShortID: id }, ConsistentRead: true,
+  }))).Item;
+  const pointerKey = `${period}#BILL#CURRENT`;
+  const pointer = await read(pointerKey);
+  if (!pointer) {
+    const legacy = await legacyStatus(ddb, TABLE, period);
+    return legacy ? {
+      saved: true, customerCount: legacy.customerCount, versionId: "", versionNumber: 0,
+      savedAt: legacy.savedAt,
+    } : null;
+  }
+  if (pointer.RecordType !== CURRENT_POINTER_RECORD_TYPE ||
+      pointer.billing_period_id !== period) return null;
+
+  const { CurrentVersionId: versionId, CurrentVersionNumber: versionNumber, SavedAt: savedAt } = pointer;
+  if (typeof versionId !== "string" || !versionId || versionId.trim() !== versionId ||
+      !Number.isSafeInteger(versionNumber) || versionNumber < 1 ||
+      typeof savedAt !== "string" || !savedAt.trim()) return null;
+
+  // Match buildVersionRecords' safeIdPart encoding, then verify the raw ID.
+  const encoded = versionId.replace(/[^A-Za-z0-9_.-]/g, "_");
+  const metadata = await read(`${period}#VERSION#${encoded}#META`);
+  if (!metadata || metadata.RecordType !== "BILL_METADATA" ||
+      metadata.billing_period_id !== period || metadata.VersionId !== versionId ||
+      metadata.VersionNumber !== versionNumber || metadata.ActionAt !== savedAt) return null;
+
+  const summary = metadata.PreviewSummary;
+  const count = summary?.customerCount;
+  const matchesTotal = (a: number, b: number) =>
+    Number.isSafeInteger(a) && a >= 0 && Number.isSafeInteger(b) && b >= 0 && a + b === count;
+  if (!Number.isSafeInteger(count) || count <= 0 ||
+      !matchesTotal(summary.readyCustomerCount, summary.reviewCustomerCount) ||
+      !matchesTotal(summary.reimbursableCustomerCount, summary.nonReimbursableCustomerCount)) return null;
+
+  // A replacement may have committed while we were reading the metadata.
+  const latest = await read(pointerKey);
+  if (latest?.RecordType !== CURRENT_POINTER_RECORD_TYPE || latest.billing_period_id !== period ||
+      latest.CurrentVersionId !== versionId || latest.CurrentVersionNumber !== versionNumber ||
+      latest.SavedAt !== savedAt) return null;
+
+  return { saved: true, customerCount: count, versionId, versionNumber, savedAt };
+}
+
 async function savedRows(period: number): Promise<Row[]> {
+  const verified = await currentManifestRows(ddb, TABLE, period);
+  if (verified) return verified;
   const rows: Row[] = [];
   let key: Record<string, unknown> | undefined;
   do {
@@ -107,6 +157,10 @@ export async function GET(request: NextRequest) {
     const format = request.nextUrl.searchParams.get("format") || "summary-csv";
     if (!["status", "summary-csv", "detail-csv", "customer-pdf", "customer-xlsx", "all-pdfs"].includes(format)) return Response.json({ error: "Invalid export format." }, { status: 400 });
     const customerId = request.nextUrl.searchParams.get("customer_id");
+    if (format === "status") {
+      const status = await versionStatus(period);
+      if (status) return Response.json(status);
+    }
     const saved = await savedRows(period);
     const allBills = saved.filter(r => r.RecordType === "CUSTOMER_BILL");
     const pointer = saved.find(row => row.RecordType === CURRENT_POINTER_RECORD_TYPE);

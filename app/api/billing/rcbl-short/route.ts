@@ -18,6 +18,7 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 
 import { ddb } from "@/lib/dynamo";
+import { currentManifestRows, historyManifestRows, publishManifest } from "@/lib/rcbl-manifest.mjs";
 import { getRealPropertyPeriodState } from "@/lib/real-property-snapshot";
 import {
   isRetryableDynamoError,
@@ -824,7 +825,8 @@ export async function GET(
     ).toLowerCase();
 
     if (view === "saved") {
-      const savedRows = await scanSavedBillingPeriod(billingPeriodId);
+      const savedRows = await currentManifestRows(ddb, RCBL_SHORT_TABLE, billingPeriodId)
+        ?? await scanSavedBillingPeriod(billingPeriodId);
       const current = currentSavedRecords(savedRows);
       if (current.records.length === 0) {
         return NextResponse.json(
@@ -847,17 +849,15 @@ export async function GET(
     }
 
     if (view === "history") {
-      const [historyRows, currentRows] = await Promise.all([
-        scanHistoryBillingPeriod(billingPeriodId),
-        scanSavedBillingPeriod(billingPeriodId),
-      ]);
+      const versionId = text(request.nextUrl.searchParams.get("version_id"));
+      const historyRows = await scanHistoryBillingPeriod(billingPeriodId);
+      const currentRows = await historyManifestRows(
+        ddb, RCBL_SHORT_TABLE, billingPeriodId, historyRows, versionId,
+      ) ?? await scanSavedBillingPeriod(billingPeriodId);
       const activeVersionId = text(
         currentRows.find(
           (row) => text(row.RecordType) === CURRENT_POINTER_RECORD_TYPE,
         )?.CurrentVersionId,
-      );
-      const versionId = text(
-        request.nextUrl.searchParams.get("version_id"),
       );
 
       if (!versionId) {
@@ -2590,7 +2590,8 @@ export async function POST(request: NextRequest) {
     }
 
     operationPhase = "load current bill";
-    const existingRows = await scanSavedBillingPeriod(billingPeriodId);
+    const existingRows = await currentManifestRows(ddb, RCBL_SHORT_TABLE, billingPeriodId)
+      ?? await scanSavedBillingPeriod(billingPeriodId);
     const current = currentSavedRecords(existingRows);
     const hasSavedBill = current.records.some(
       (item) => text(item.RecordType) === "CUSTOMER_BILL",
@@ -2700,6 +2701,9 @@ export async function POST(request: NextRequest) {
       versionId,
       recordCount: records.length,
     });
+
+    operationPhase = "verify candidate manifest";
+    await publishManifest(ddb, RCBL_SHORT_TABLE, billingPeriodId, versionId, records);
 
     operationPhase = "recheck authoritative inputs before pointer activation";
     const latestAuthoritativeResult = await loadAuthoritativePreview(

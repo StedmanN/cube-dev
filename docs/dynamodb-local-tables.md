@@ -25,6 +25,37 @@ builders. It defines empty tables only; it does not contain or import data.
 | `p72-CUBE-3556` | `PK` (S) + `SK` (S) | None | Draft/final/archive utility sales-rate worksheets |
 | `p72-CUBE-RCBL-SHORT` | `RCBLShortID` (S) | None | Versioned current short-form reimbursable bills and active pointer |
 | `p72-CUBE-RCBL-SHORT-HISTORY` | `billing_period_id` (N) + `HistoryKey` (S) | None | Immutable bill replacement audit/history metadata |
+| `p72-CUBE-RCBL-SHORT-MANIFEST` | `id` (S) | None | Local derived version headers and ordered saved-row key segments |
+
+## RCBL manifest rollout on HP, MacBook and Zeus
+
+Run once on each **database host** using its own data. Stop the app and any
+other writers. Take and verify a private offline backup, then restart DynamoDB
+Local alone. With the matching code and dependencies installed, run these
+commands from the application directory using Node 22 and the loopback endpoint
+`http://127.0.0.1:8000`. Check shell variables and .env.local before applying.
+
+```sh
+node scripts/create-local-dynamodb-tables.mjs --rcbl-manifest-only
+node scripts/create-local-dynamodb-tables.mjs --rcbl-manifest-only --apply
+node scripts/backfill-rcbl-manifests.mjs
+node scripts/backfill-rcbl-manifests.mjs --apply
+```
+
+The first backfill invocation is a read-only inventory. The apply pass scans
+the source table in order and verifies each group against strongly consistent
+batch reads. Keep enough memory for one full source table. If interrupted,
+rerun the apply command with writers still stopped. It rescans the source,
+checks existing segments and completed headers, and resumes missing writes.
+It never replaces a different item. Investigate any inconsistency before
+resuming writes, including incomplete or abandoned candidate versions.
+
+Verify the reported group and record counts against that host's own inventory.
+Check legacy and versioned responses, history, exports and totals before
+reopening billing. Missing manifests permit scan fallback for reads. Save and
+Replace require a verified manifest before activation. The active pointer and
+history remain authoritative. Keep the manifest table out of source transfers
+and rebuild it locally after a fresh import. Do not copy it between databases.
 
 ## Workflow relationship
 
