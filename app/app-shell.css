@@ -40,6 +40,16 @@ textarea {
   font: inherit;
 }
 
+/* Keep native menus legible on light surfaces even when the system theme is dark. */
+:where(select) {
+  color-scheme: light;
+}
+
+:where(select, option) {
+  background-color: #fff;
+  color: #111827;
+}
+
 a {
   color: inherit;
   text-decoration: none;

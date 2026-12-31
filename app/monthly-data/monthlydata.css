@@ -4116,6 +4116,10 @@ button:disabled {
   opacity: 1;
 }
 
+.md-rp-editor-grid select {
+  color-scheme: inherit;
+}
+
 .md-rp-editor-grid option {
   color: #111827;
   background-color: #ffffff;

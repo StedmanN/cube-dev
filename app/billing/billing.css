@@ -2496,6 +2496,7 @@
 }
 
 .rcbl-preview-controls input,
+.rcbl-preview-controls select,
 .rcbl-preview-toolbar select {
   min-width: 210px;
   height: 38px;

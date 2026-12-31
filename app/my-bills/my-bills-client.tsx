@@ -29,7 +29,7 @@ export default function MyBillsClient({ bills, canDownload }: { bills: Bill[]; c
   if (!bills.length) return <p>No released bills are available for your linked accounts yet.</p>;
   return <>
     {options.size > 1 && <label className="flex flex-wrap items-center gap-2 print:hidden">Billing account
-      <select className="rounded border bg-background p-2" value={account} onChange={e => {
+      <select className="rounded border bg-white p-2 text-gray-900" value={account} onChange={e => {
         requestId.current++; setAccount(e.target.value); setDetails(null); setMessage("");
       }}><option value="">All linked accounts</option>
         {[...options].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
